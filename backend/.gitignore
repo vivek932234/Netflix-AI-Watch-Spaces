@@ -1,0 +1,20 @@
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.env
+.env.*
+
+# Keep example environment configuration
+!.env.example
+
+# React / Node
+node_modules/
+frontend/dist/
+
+# IDE
+.vscode/
+
+# Logs
+*.log
