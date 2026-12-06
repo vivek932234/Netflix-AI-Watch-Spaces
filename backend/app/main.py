@@ -2,10 +2,20 @@
 from fastapi import FastAPI, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-
+from fastapi.middleware.cors import CORSMiddleware
+from app.routers.watch_spaces import router as watch_spaces_router
 from app.database.connection import get_db, engine, Base
-from app.models.user import User
+from app.models import (
+    User,
+    Title,
+    WatchSpace,
+    WatchSpaceParticipant,
+    ChatMessage,
+)
 from app.routers.auth import router as auth_router
+from app.routers.titles import router as titles_router
+from app.routers.websocket import router as websocket_router
+from app.routers.chat import router as chat_router
 
 app = FastAPI(
     title="Netflix AI Watch Spaces",
@@ -13,11 +23,26 @@ app = FastAPI(
     version="1.0.0"
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 # Create database tables
 Base.metadata.create_all(bind=engine)
 
 # Register authentication routes
 app.include_router(auth_router)
+app.include_router(watch_spaces_router)
+app.include_router(titles_router)
+app.include_router(websocket_router)
+app.include_router(chat_router)
 
 
 @app.get("/")
