@@ -1,10 +1,15 @@
 
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import api from "../services/api";
 
 function WatchRooms() {
   const navigate = useNavigate();
+
+  const location = useLocation();
+
+const incomingTitleId = location.state?.selectedTitleId;
+const incomingMovieName = location.state?.selectedMovieName;
 
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [roomName, setRoomName] = useState("");
@@ -52,9 +57,25 @@ function WatchRooms() {
   };
 
   useEffect(() => {
-    fetchTitles();
-    fetchMyRooms();
-  }, []);
+  fetchTitles();
+  fetchMyRooms();
+
+  if (location.state?.openCreateForm) {
+    setShowCreateForm(true);
+    setSelectedTitleId(
+      String(location.state.selectedTitleId || "")
+    );
+
+    if (location.state.selectedMovieName) {
+      setRoomName(`${location.state.selectedMovieName} Watch Party`);
+    }
+
+    navigate(location.pathname, {
+      replace: true,
+      state: null,
+    });
+  }
+}, []);
 
   const createRoom = async (e) => {
     e.preventDefault();

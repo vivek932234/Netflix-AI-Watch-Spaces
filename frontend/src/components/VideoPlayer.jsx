@@ -1,5 +1,6 @@
 
 import { useRef, useEffect } from "react";
+import YouTube from "react-youtube";
 
 function VideoPlayer({
   videoUrl,
@@ -7,72 +8,314 @@ function VideoPlayer({
   onPlay = () => {},
   onPause = () => {},
   onSeek = () => {},
+  onPosition = () => {},
   playbackCommand,
 }) {
   const videoRef = useRef(null);
+  const youtubePlayerRef = useRef(null);
+
+  const isApplyingRemoteCommand = useRef(false);
+  const remoteCommandTimeout = useRef(null);
+
+  const lastObservedTime = useRef(null);
+  const lastObservedAt = useRef(null);
+  const lastObservedState = useRef(null);
+
+  const isYouTube =
+    videoUrl?.includes("youtube.com/embed/") ||
+    videoUrl?.includes("youtu.be/");
+
+  const getYouTubeId = (url) => {
+    if (!url) return null;
+
+    const match = url.match(
+      /(?:youtube\.com\/embed\/|youtu\.be\/)([^?&/]+)/
+    );
+
+    return match ? match[1] : null;
+  };
+
+  const youtubeId = isYouTube ? getYouTubeId(videoUrl) : null;
+
+  const handleYouTubeReady = (event) => {
+    youtubePlayerRef.current = event.target;
+
+    lastObservedTime.current = null;
+    lastObservedAt.current = null;
+    lastObservedState.current = null;
+
+    console.log("YouTube player ready");
+  };
 
   // Apply playback commands received from the host
   useEffect(() => {
-    const video = videoRef.current;
+    if (!playbackCommand) return;
 
-    if (!video || !playbackCommand) return;
+    const { type, position, status } = playbackCommand;
 
-    const { type, position } = playbackCommand;
+    isApplyingRemoteCommand.current = true;
 
-    if (
+    if (remoteCommandTimeout.current) {
+      clearTimeout(remoteCommandTimeout.current);
+    }
+
+    const validPosition =
       typeof position === "number" &&
-      Math.abs(video.currentTime - position) > 0.5
-    ) {
-      video.currentTime = position;
+      Number.isFinite(position) &&
+      position >= 0;
+
+    if (isYouTube && youtubePlayerRef.current) {
+      const player = youtubePlayerRef.current;
+
+      if (type === "sync") {
+        const currentPosition = player.getCurrentTime();
+
+        if (
+          validPosition &&
+          Math.abs(currentPosition - position) > 1.5
+        ) {
+          player.seekTo(position, true);
+        }
+
+        const playerState = player.getPlayerState();
+
+        if (status === "playing" && playerState !== 1) {
+          player.playVideo();
+        } else if (status === "paused" && playerState !== 2) {
+          player.pauseVideo();
+        }
+      } else {
+        if (validPosition) {
+          player.seekTo(position, true);
+        }
+
+        if (type === "play") {
+          player.playVideo();
+        } else if (type === "pause") {
+          player.pauseVideo();
+        }
+      }
+
+      if (validPosition) {
+        lastObservedTime.current = position;
+        lastObservedAt.current = Date.now();
+      }
+
+    } else if (videoRef.current) {
+      const video = videoRef.current;
+
+      if (type === "sync") {
+        if (
+          validPosition &&
+          Math.abs(video.currentTime - position) > 1.5
+        ) {
+          video.currentTime = position;
+        }
+
+        if (status === "playing" && video.paused) {
+          video.play().catch((error) => {
+            console.error("Unable to resume synchronized video:", error);
+          });
+        } else if (status === "paused" && !video.paused) {
+          video.pause();
+        }
+      } else {
+        if (validPosition) {
+          video.currentTime = position;
+        }
+
+        if (type === "play") {
+          video.play().catch((error) => {
+            console.error("Unable to play synchronized video:", error);
+          });
+        } else if (type === "pause") {
+          video.pause();
+        }
+      }
     }
 
-    if (type === "play") {
-      video.play().catch((error) => {
-        console.error("Unable to play synchronized video:", error);
-      });
-    }
+    remoteCommandTimeout.current = setTimeout(() => {
+      isApplyingRemoteCommand.current = false;
+      remoteCommandTimeout.current = null;
+    }, 1000);
 
-    if (type === "pause") {
-      video.pause();
-    }
-  }, [playbackCommand]);
+  }, [playbackCommand, isYouTube]);
 
+  // Clean up remote command timeout
+  useEffect(() => {
+    return () => {
+      if (remoteCommandTimeout.current) {
+        clearTimeout(remoteCommandTimeout.current);
+      }
+    };
+  }, []);
+
+  // Detect manual YouTube seeking
+  useEffect(() => {
+    if (!isYouTube || !isHost) return;
+
+    const interval = setInterval(() => {
+      const player = youtubePlayerRef.current;
+
+      if (!player || isApplyingRemoteCommand.current) return;
+
+      const currentTime = player.getCurrentTime();
+      const playerState = player.getPlayerState();
+      const now = Date.now();
+
+      if (playerState !== 1 && playerState !== 2) {
+        lastObservedTime.current = null;
+        lastObservedAt.current = null;
+        lastObservedState.current = playerState;
+        return;
+      }
+
+      if (
+        lastObservedTime.current === null ||
+        lastObservedAt.current === null ||
+        lastObservedState.current !== playerState
+      ) {
+        lastObservedTime.current = currentTime;
+        lastObservedAt.current = now;
+        lastObservedState.current = playerState;
+        return;
+      }
+
+      const elapsed = (now - lastObservedAt.current) / 1000;
+
+      const expectedTime =
+        lastObservedTime.current +
+        (playerState === 1 ? elapsed : 0);
+
+      const drift = Math.abs(currentTime - expectedTime);
+
+      if (drift > 2) {
+        console.log("Manual SEEK detected:", currentTime);
+        onSeek(currentTime);
+      }
+
+      lastObservedTime.current = currentTime;
+      lastObservedAt.current = now;
+      lastObservedState.current = playerState;
+
+    }, 500);
+
+    return () => clearInterval(interval);
+
+  }, [isYouTube, isHost, onSeek]);
+
+  // Send host playback position every 500 miliseconds
+  useEffect(() => {
+    if (!isHost) return;
+
+    const interval = setInterval(() => {
+      let position = null;
+      let isPlaying = false;
+
+      if (isYouTube && youtubePlayerRef.current) {
+        const player = youtubePlayerRef.current;
+
+        isPlaying = player.getPlayerState() === 1;
+        position = player.getCurrentTime();
+
+      } else if (videoRef.current) {
+        const video = videoRef.current;
+
+        isPlaying = !video.paused && !video.ended;
+        position = video.currentTime;
+      }
+
+      if (
+        isPlaying &&
+        typeof position === "number" &&
+        Number.isFinite(position)
+      ) {
+        onPosition(position);
+      }
+
+    }, 500);
+
+    return () => clearInterval(interval);
+
+  }, [isHost, isYouTube, onPosition]);
+
+  // Handle YouTube player state changes
+  const handleYouTubeStateChange = (event) => {
+    if (!isHost || isApplyingRemoteCommand.current) return;
+
+    const player = event.target;
+    const position = player.getCurrentTime();
+
+    if (event.data === 1) {
+      onPlay(position);
+    } else if (event.data === 2) {
+      onPause(position);
+    }
+  };
+
+  // HTML5 video handlers
   const handlePlay = () => {
-    if (isHost && videoRef.current) {
+    if (isHost && !isApplyingRemoteCommand.current && videoRef.current) {
       onPlay(videoRef.current.currentTime);
     }
   };
 
   const handlePause = () => {
-    if (isHost && videoRef.current) {
+    if (isHost && !isApplyingRemoteCommand.current && videoRef.current) {
       onPause(videoRef.current.currentTime);
     }
   };
 
   const handleSeek = () => {
-    if (isHost && videoRef.current) {
+    if (isHost && !isApplyingRemoteCommand.current && videoRef.current) {
       onSeek(videoRef.current.currentTime);
     }
   };
 
+  const youtubeOptions = {
+    width: "100%",
+    height: "450",
+    playerVars: {
+      autoplay: 0,
+      controls: isHost ? 1 : 0,
+      enablejsapi: 1,
+      origin: window.location.origin,
+    },
+  };
+
   return (
     <div className="video-player">
-      <video
-        ref={videoRef}
-        src={videoUrl}
-        controls={isHost}
-        playsInline
-        width="100%"
-        onPlay={handlePlay}
-        onPause={handlePause}
-        onSeeked={handleSeek}
-      >
-        Your browser does not support HTML5 video.
-      </video>
+      {isYouTube && youtubeId ? (
+        <YouTube
+          videoId={youtubeId}
+          opts={youtubeOptions}
+          onReady={handleYouTubeReady}
+          onStateChange={handleYouTubeStateChange}
+        />
+      ) : (
+        <video
+          ref={videoRef}
+          src={videoUrl}
+          controls={isHost}
+          playsInline
+          width="100%"
+          onPlay={handlePlay}
+          onPause={handlePause}
+          onSeeked={handleSeek}
+        >
+          Your browser does not support HTML5 video.
+        </video>
+      )}
 
       {!isHost && (
         <p className="sync-message">
           Watching in sync with the host
+        </p>
+      )}
+
+      {isYouTube && (
+        <p className="sync-message">
+          YouTube trailer preview
         </p>
       )}
     </div>

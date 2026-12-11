@@ -1,19 +1,11 @@
-﻿# Python
-__pycache__/
-*.py[cod]
-venv/
+1
+00:00:05,000 --> 00:00:08,000
+My mama always said life was like a box of chocolates.
 
-# Environment secrets
-.env
-.env.*
-!.env.example
+2
+00:00:15,000 --> 00:00:18,000
+Forrest Gump is a story about an extraordinary life.
 
-# React
-node_modules/
-dist/
-
-# IDE
-.vscode/
-
-# Logs
-*.log
+3
+00:00:25,000 --> 00:00:28,000
+Sometimes the simplest words carry the deepest meaning.

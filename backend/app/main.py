@@ -11,11 +11,14 @@ from app.models import (
     WatchSpace,
     WatchSpaceParticipant,
     ChatMessage,
+    TimelineEvent,
 )
 from app.routers.auth import router as auth_router
 from app.routers.titles import router as titles_router
 from app.routers.websocket import router as websocket_router
 from app.routers.chat import router as chat_router
+from app.routers.timeline import router as timeline_router
+from app.routers import tmdb
 
 app = FastAPI(
     title="Netflix AI Watch Spaces",
@@ -43,7 +46,8 @@ app.include_router(watch_spaces_router)
 app.include_router(titles_router)
 app.include_router(websocket_router)
 app.include_router(chat_router)
-
+app.include_router(timeline_router)
+app.include_router(tmdb.router)
 
 @app.get("/")
 def home():

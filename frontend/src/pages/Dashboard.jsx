@@ -16,9 +16,15 @@ const Dashboard = () => {
       <nav className="dashboard-navbar">
         <h2>NETFLIX AI</h2>
 
-        <button onClick={handleLogout}>
-          Logout
-        </button>
+        <div>
+          <button onClick={() => navigate("/movies")}>
+            Discover Movies
+          </button>
+
+          <button onClick={handleLogout}>
+            Logout
+          </button>
+        </div>
       </nav>
 
       <main className="dashboard-content">
@@ -31,6 +37,19 @@ const Dashboard = () => {
         </p>
 
         <div className="dashboard-cards">
+
+          <div
+            className="dashboard-card"
+            onClick={() => navigate("/movies")}
+            style={{ cursor: "pointer" }}
+          >
+            <h3>Discover Movies</h3>
+            <p>
+              Explore popular movies, search by genre,
+              and discover films featuring your favourite actors.
+            </p>
+            <span>Explore Movies →</span>
+          </div>
 
           <div
             className="dashboard-card"

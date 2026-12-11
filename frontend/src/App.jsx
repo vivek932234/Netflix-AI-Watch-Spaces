@@ -9,7 +9,7 @@ import Dashboard from "./pages/Dashboard";
 import "./App.css";
 import WatchRooms from "./pages/WatchRooms";
 import WatchRoomDetails from "./pages/WatchRoomDetails";
-
+import MovieDiscovery from "./pages/MovieDiscovery";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 const AppRoutes = () => {
@@ -52,6 +52,15 @@ const AppRoutes = () => {
   element={
     <ProtectedRoute>
       <WatchRoomDetails />
+    </ProtectedRoute>
+  }
+/>
+
+<Route
+  path="/movies"
+  element={
+    <ProtectedRoute>
+      <MovieDiscovery />
     </ProtectedRoute>
   }
 />

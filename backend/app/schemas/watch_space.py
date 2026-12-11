@@ -16,6 +16,8 @@ class WatchSpaceResponse(BaseModel):
     room_name: str
     invite_code: str
     title_id: Optional[int] = None
+    trailer_url: Optional[str] = None
+    video_asset_url: Optional[str] = None
     host_user_id: int
     status: str
     max_participants: int

@@ -581,3 +581,238 @@
   color: #ffffff;
   font-size: 14px;
 }
+
+
+/* ===== MOVIE DISCOVERY PAGE ===== */
+
+.movie-discovery-page {
+  min-height: 100vh;
+  padding: 35px;
+  background: #101014;
+  color: #ffffff;
+}
+
+.discovery-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 30px;
+}
+
+.discovery-header h1 {
+  font-size: 32px;
+  margin-bottom: 8px;
+}
+
+.discovery-header p {
+  color: #aaa;
+}
+
+.discovery-header button,
+.movie-search-form button,
+.movie-card button {
+  background: #e50914;
+  color: white;
+  border: none;
+  padding: 12px 20px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.movie-search-form {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 25px;
+}
+
+.movie-search-form input,
+.movie-search-form select,
+.genre-section select {
+  background: #24242b;
+  color: white;
+  border: 1px solid #444;
+  padding: 13px;
+  border-radius: 6px;
+}
+
+.movie-search-form input {
+  flex: 1;
+}
+
+.genre-section {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 30px;
+}
+
+.movies-section h2,
+section h2 {
+  margin-bottom: 20px;
+}
+
+.movies-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 22px;
+}
+
+.movie-card {
+  background: #1d1d25;
+  border-radius: 10px;
+  overflow: hidden;
+  transition: transform 0.2s ease;
+}
+
+.movie-card:hover {
+  transform: translateY(-5px);
+}
+
+.movie-card img {
+  width: 100%;
+  height: 270px;
+  object-fit: cover;
+}
+
+.movie-card-content {
+  padding: 14px;
+}
+
+.movie-card-content h3 {
+  font-size: 16px;
+  margin-bottom: 10px;
+}
+
+.movie-card-content p {
+  color: #bbb;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.movie-card button {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.movie-card button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.people-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 18px;
+  margin-bottom: 30px;
+}
+
+.person-card {
+  background: #1d1d25;
+  color: white;
+  border: 1px solid #333;
+  border-radius: 10px;
+  padding: 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.person-card img {
+  width: 100%;
+  height: 190px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.person-card span,
+.person-card small {
+  color: #aaa;
+}
+
+.no-image {
+  height: 190px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: #303039;
+  color: #aaa;
+}
+
+.discovery-message {
+  color: #4ade80;
+  margin: 15px 0;
+}
+
+.loading-message,
+.empty-message {
+  color: #bbb;
+  padding: 25px 0;
+}
+
+.tmdb-credit {
+  margin-top: 50px;
+  padding: 20px 0;
+  border-top: 1px solid #333;
+  color: #999;
+  font-size: 12px;
+}
+
+@media (max-width: 600px) {
+  .movie-discovery-page {
+    padding: 18px;
+  }
+
+  .discovery-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .movie-search-form {
+    flex-wrap: wrap;
+  }
+
+  .movie-search-form input {
+    min-width: 100%;
+  }
+
+  .genre-section {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+.trivia-card {
+  margin-top: 20px;
+  padding: 20px;
+  background: #242424;
+  border: 1px solid #e50914;
+  border-radius: 12px;
+  color: white;
+}
+
+.trivia-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  font-weight: bold;
+}
+
+.trivia-card-header span:first-child {
+  color: #e50914;
+  font-size: 18px;
+}
+
+.trivia-card-header span:last-child {
+  font-size: 12px;
+  color: #aaa;
+}
+
+.trivia-card p {
+  line-height: 1.6;
+  margin: 0;
+}

@@ -8,6 +8,16 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
+    # TMDB API configuration
+    TMDB_API_READ_ACCESS_TOKEN: str = ""
+
+    # Gemini AI configuration
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+
+    # OpenSubtitles API configuration
+    OPENSUBTITLES_API_KEY: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore"

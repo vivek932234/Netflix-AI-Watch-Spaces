@@ -22,13 +22,25 @@ function WatchRoomDetails() {
 
   const [playbackCommand, setPlaybackCommand] = useState(null);
   const [chatMessages, setChatMessages] = useState([]);
+  const [onlineParticipants, setOnlineParticipants] = useState([]);
 
+  // AI Timeline Trivia
+  const [activeTrivia, setActiveTrivia] = useState(null);
+  const [triviaEnabled, setTriviaEnabled] = useState(true);
+
+  const lastTriviaIdRef = useRef(null);
   const socketRef = useRef(null);
 
   // Fetch Watch Space details
   const fetchRoomDetails = useCallback(async () => {
     try {
       const response = await api.get(`/watch-spaces/${roomId}`);
+
+      console.log("Watch Room API Response:", response.data);
+      console.log("Trailer URL:", response.data.trailer_url);
+      console.log("Video Asset URL:", response.data.video_asset_url);
+      console.log("Title ID:", response.data.title_id);
+
       setRoom(response.data);
       setError("");
     } catch (err) {
@@ -52,17 +64,17 @@ function WatchRoomDetails() {
   };
 
   // Fetch previous chat messages
-const fetchChatMessages = async () => {
-  try {
-    const response = await api.get(
-      `/watch-spaces/${roomId}/messages`
-    );
+  const fetchChatMessages = async () => {
+    try {
+      const response = await api.get(
+        `/watch-spaces/${roomId}/messages`
+      );
 
-    setChatMessages(response.data);
-  } catch (err) {
-    console.error("Unable to load chat history:", err);
-  }
-};
+      setChatMessages(response.data);
+    } catch (err) {
+      console.error("Unable to load chat history:", err);
+    }
+  };
 
   // Load room and user details
   useEffect(() => {
@@ -71,10 +83,11 @@ const fetchChatMessages = async () => {
     fetchChatMessages();
   }, [fetchRoomDetails]);
 
-  // Connect to the Watch Space WebSocket
+  // Connect to Watch Space WebSocket with automatic reconnection
   useEffect(() => {
     if (!room || room.status === "ended") {
       setWsStatus("Room is not active");
+      setOnlineParticipants([]);
       return;
     }
 
@@ -85,62 +98,150 @@ const fetchChatMessages = async () => {
       return;
     }
 
-    const socket = new WebSocket(
-      `ws://127.0.0.1:8000/ws/watch-spaces/${roomId}?token=${encodeURIComponent(token)}`
-    );
+    let isActive = true;
+    let socket = null;
+    let reconnectTimer = null;
+    let reconnectAttempts = 0;
 
-    socketRef.current = socket;
+    const connectWebSocket = () => {
+      if (!isActive) return;
 
-    socket.onopen = () => {
-      setWsStatus("Connected");
-      console.log("WebSocket connected");
-    };
+      setWsStatus(
+        reconnectAttempts === 0
+          ? "Connecting..."
+          : "Reconnecting..."
+      );
 
-    socket.onmessage = (event) => {
-      const data = JSON.parse(event.data);
+      socket = new WebSocket(
+        `ws://127.0.0.1:8000/ws/watch-spaces/${roomId}?token=${encodeURIComponent(token)}`
+      );
 
-      console.log("WebSocket message:", data);
+      socketRef.current = socket;
 
-      if (data.type === "connection") {
+      socket.onopen = () => {
+        if (!isActive) return;
+
+        reconnectAttempts = 0;
         setWsStatus("Connected to Watch Space");
-      }
 
-      if (data.type === "chat") {
-  setChatMessages((previousMessages) => {
-    const alreadyExists = previousMessages.some(
-      (msg) => msg.id === data.id
-    );
+        console.log("WebSocket connected");
+      };
 
-    if (alreadyExists) {
-      return previousMessages;
-    }
+      socket.onmessage = (event) => {
+        if (!isActive) return;
 
-    return [...previousMessages, data];
-  });
+        const data = JSON.parse(event.data);
+
+        console.log("WebSocket message:", data);
+
+        if (data.type === "connection") {
+  setWsStatus("Connected to Watch Space");
+  setOnlineParticipants(data.online_participants || []);
+
+  if (typeof data.trivia_enabled === "boolean") {
+    setTriviaEnabled(data.trivia_enabled);
+  }
 }
+if (data.type === "trivia_toggle") {
+  setTriviaEnabled(data.enabled);
 
-      if (
-        ["play", "pause", "seek"].includes(data.type) &&
-        Number(data.user_id) !== Number(currentUser?.id)
-      ) {
-        setPlaybackCommand({
-          type: data.type,
-          position: Number(data.position) || 0,
-          receivedAt: Date.now(),
-        });
-      }
+  if (!data.enabled) {
+    setActiveTrivia(null);
+    lastTriviaIdRef.current = null;
+  }
+
+  console.log("AI Trivia setting updated:", data.enabled);
+}
+        if (data.type === "user_joined") {
+          setOnlineParticipants(data.online_participants || []);
+          console.log(`${data.user.username} joined the room`);
+        }
+
+        if (data.type === "user_left") {
+          setOnlineParticipants(data.online_participants || []);
+          console.log(`${data.user.username} left the room`);
+        }
+
+        if (data.type === "chat") {
+          setChatMessages((previousMessages) => {
+            const alreadyExists = previousMessages.some(
+              (msg) => msg.id === data.id
+            );
+
+            if (alreadyExists) {
+              return previousMessages;
+            }
+
+            return [...previousMessages, data];
+          });
+        }
+
+        // Receive playback commands from other participants
+        if (
+          ["play", "pause", "seek", "sync"].includes(data.type) &&
+          Number(data.user_id) !== Number(currentUser?.id)
+        ) {
+          setPlaybackCommand({
+            type: data.type,
+            position: Number(data.position) || 0,
+            status: data.status,
+            receivedAt: Date.now(),
+          });
+        }
+      };
+
+      socket.onerror = () => {
+        if (isActive) {
+          setWsStatus("Connection error");
+        }
+      };
+
+      socket.onclose = () => {
+        if (socketRef.current === socket) {
+          socketRef.current = null;
+        }
+
+        if (!isActive) return;
+
+        reconnectAttempts += 1;
+
+        if (reconnectAttempts > 5) {
+          setWsStatus(
+            "Reconnection failed. Please refresh the page."
+          );
+          return;
+        }
+
+        const delay = Math.min(
+          1000 * Math.pow(2, reconnectAttempts - 1),
+          10000
+        );
+
+        setWsStatus(
+          `Disconnected. Reconnecting (${reconnectAttempts}/5)...`
+        );
+
+        console.log(`Reconnecting in ${delay / 1000} seconds`);
+
+        reconnectTimer = window.setTimeout(
+          connectWebSocket,
+          delay
+        );
+      };
     };
 
-    socket.onerror = () => {
-      setWsStatus("Connection error");
-    };
-
-    socket.onclose = () => {
-      setWsStatus("Disconnected");
-    };
+    connectWebSocket();
 
     return () => {
-      socket.close();
+      isActive = false;
+
+      if (reconnectTimer) {
+        window.clearTimeout(reconnectTimer);
+      }
+
+      if (socket) {
+        socket.close();
+      }
 
       if (socketRef.current === socket) {
         socketRef.current = null;
@@ -176,22 +277,107 @@ const fetchChatMessages = async () => {
     console.log("Playback event sent:", type, position);
   };
 
-  // Send chat message through existing WebSocket
-const sendChatMessage = (message) => {
-  const socket = socketRef.current;
+  // Fetch trivia based on current playback position
+  const checkTrivia = useCallback(
+    async (position) => {
+      if (!triviaEnabled || !room?.title_id) {
+        return;
+      }
 
-  if (!socket || socket.readyState !== WebSocket.OPEN) {
-    console.warn("WebSocket is not connected.");
-    return;
-  }
+      console.log("TRIVIA CHECK:", {
+        position,
+        titleId: room.title_id,
+        triviaEnabled,
+      });
 
-  socket.send(
-    JSON.stringify({
-      type: "chat",
-      message: message,
-    })
+      try {
+        const response = await api.get(
+          `/titles/${room.title_id}/trivia`,
+          {
+            params: {
+              current_seconds: Math.floor(position),
+            },
+          }
+        );
+
+        const trivia = response.data;
+
+        console.log("TRIVIA API RESULT:", trivia);
+
+        // No trivia available at this timestamp
+        if (!trivia.id) {
+          setActiveTrivia(null);
+          lastTriviaIdRef.current = null;
+          return;
+        }
+
+        // Display trivia for 10 seconds after its marker
+        if (
+          position < trivia.ts_seconds ||
+          position - trivia.ts_seconds > 10
+        ) {
+          setActiveTrivia(null);
+          lastTriviaIdRef.current = null;
+          return;
+        }
+
+        // Avoid displaying the same trivia repeatedly
+        if (lastTriviaIdRef.current !== trivia.id) {
+          lastTriviaIdRef.current = trivia.id;
+          setActiveTrivia(trivia);
+
+          console.log(
+            "DISPLAYING TRIVIA:",
+            trivia.payload?.text
+          );
+        }
+      } catch (err) {
+        console.error(
+          "Unable to fetch timeline trivia:",
+          err
+        );
+      }
+    },
+    [room?.title_id, triviaEnabled]
   );
-};
+
+  // Check trivia whenever synchronized playback position changes
+  useEffect(() => {
+    if (!playbackCommand) return;
+
+    if (
+      ["play", "pause", "seek", "sync"].includes(
+        playbackCommand.type
+      )
+    ) {
+      checkTrivia(playbackCommand.position);
+    }
+  }, [playbackCommand, checkTrivia]);
+
+  // Hide the current card when trivia is disabled
+  useEffect(() => {
+    if (!triviaEnabled) {
+      setActiveTrivia(null);
+      lastTriviaIdRef.current = null;
+    }
+  }, [triviaEnabled]);
+
+  // Send chat message through existing WebSocket
+  const sendChatMessage = (message) => {
+    const socket = socketRef.current;
+
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      console.warn("WebSocket is not connected.");
+      return;
+    }
+
+    socket.send(
+      JSON.stringify({
+        type: "chat",
+        message,
+      })
+    );
+  };
 
   // Refresh room details
   const refreshParticipants = async () => {
@@ -214,7 +400,8 @@ const sendChatMessage = (message) => {
       await fetchRoomDetails();
     } catch (err) {
       setError(
-        err.response?.data?.detail || "Failed to start Watch Space."
+        err.response?.data?.detail ||
+          "Failed to start Watch Space."
       );
     } finally {
       setActionLoading(false);
@@ -242,7 +429,8 @@ const sendChatMessage = (message) => {
       await fetchRoomDetails();
     } catch (err) {
       setError(
-        err.response?.data?.detail || "Failed to end Watch Space."
+        err.response?.data?.detail ||
+          "Failed to end Watch Space."
       );
     } finally {
       setActionLoading(false);
@@ -254,15 +442,19 @@ const sendChatMessage = (message) => {
     try {
       await navigator.clipboard.writeText(room.invite_code);
       alert("Invite code copied successfully!");
-    } catch (error) {
-      console.error("Failed to copy invite code:", error);
+    } catch (err) {
+      console.error("Failed to copy invite code:", err);
       alert("Unable to copy invite code.");
     }
   };
 
   // Loading state
   if (loading) {
-    return <div className="room-loading">Loading Watch Space...</div>;
+    return (
+      <div className="room-loading">
+        Loading Watch Space...
+      </div>
+    );
   }
 
   // Error state
@@ -282,7 +474,6 @@ const sendChatMessage = (message) => {
 
   return (
     <div className="watch-room-details">
-
       <button
         className="back-btn"
         onClick={() => navigate("/watch-rooms")}
@@ -291,7 +482,6 @@ const sendChatMessage = (message) => {
       </button>
 
       <div className="room-details-card">
-
         <span className="room-status">
           {room.status}
         </span>
@@ -303,20 +493,52 @@ const sendChatMessage = (message) => {
           <strong>Real-time connection:</strong> {wsStatus}
         </div>
 
+        {/* Online Participants */}
+        <div className="online-participants">
+          <h3>
+            Online Participants ({onlineParticipants.length})
+          </h3>
+
+          {onlineParticipants.length === 0 ? (
+            <p>No participants online.</p>
+          ) : (
+            <div className="online-participants-list">
+              {onlineParticipants.map((participant) => (
+                <div
+                  key={participant.user_id}
+                  className="online-participant"
+                >
+                  <span className="online-indicator"></span>
+
+                  <span>{participant.username}</span>
+
+                  {Number(participant.user_id) ===
+                    Number(room.host_user_id) && (
+                    <strong>Host</strong>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {error && <div className="room-error">{error}</div>}
-        {success && <div className="room-success">{success}</div>}
+        {success && (
+          <div className="room-success">{success}</div>
+        )}
 
         {/* Host Room Controls */}
         {isHost && (
           <div className="room-lifecycle-controls">
-
             {room.status === "scheduled" && (
               <button
                 className="create-room-btn"
                 onClick={startRoom}
                 disabled={actionLoading}
               >
-                {actionLoading ? "Starting..." : "▶ Start Room"}
+                {actionLoading
+                  ? "Starting..."
+                  : "▶ Start Room"}
               </button>
             )}
 
@@ -326,14 +548,15 @@ const sendChatMessage = (message) => {
                 onClick={endRoom}
                 disabled={actionLoading}
               >
-                {actionLoading ? "Ending..." : "■ End Room"}
+                {actionLoading
+                  ? "Ending..."
+                  : "■ End Room"}
               </button>
             )}
 
             {room.status === "ended" && (
               <p>This Watch Space has ended.</p>
             )}
-
           </div>
         )}
 
@@ -366,7 +589,6 @@ const sendChatMessage = (message) => {
 
         {/* Room Information */}
         <div className="room-information">
-
           <div>
             <span>Room ID</span>
             <strong>{room.id}</strong>
@@ -374,7 +596,9 @@ const sendChatMessage = (message) => {
 
           <div>
             <span>Movie</span>
-            <strong>{room.title_name || "Unknown Movie"}</strong>
+            <strong>
+              {room.title_name || "Unknown Movie"}
+            </strong>
           </div>
 
           <div>
@@ -388,17 +612,52 @@ const sendChatMessage = (message) => {
               {room.participant_count} / {room.max_participants}
             </strong>
           </div>
-
         </div>
 
         {/* Movie Video Player */}
-        {room.video_asset_url && (
+        {(room.trailer_url || room.video_asset_url) && (
           <div className="room-video-section">
-
             <h2>Now Watching: {room.title_name}</h2>
 
+            {room.poster_path && (
+              <img
+                src={`https://image.tmdb.org/t/p/w500${room.poster_path}`}
+                alt={room.title_name}
+                className="room-movie-poster"
+              />
+            )}
+
+            {/* AI Trivia Toggle */}
+            <div className="trivia-toggle">
+              <label>
+                <input
+  type="checkbox"
+  checked={triviaEnabled}
+  disabled={!isHost}
+  onChange={(e) => {
+    const socket = socketRef.current;
+
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      console.warn("WebSocket is not connected.");
+      return;
+    }
+
+    socket.send(
+      JSON.stringify({
+        type: "trivia_toggle",
+        enabled: e.target.checked,
+      })
+    );
+  }}
+/>
+                Enable AI Movie Trivia
+              </label>
+            </div>
+
             <VideoPlayer
-              videoUrl={room.video_asset_url}
+              videoUrl={
+                room.trailer_url || room.video_asset_url
+              }
               isHost={isHost}
               playbackCommand={playbackCommand}
               onPlay={(position) =>
@@ -410,21 +669,35 @@ const sendChatMessage = (message) => {
               onSeek={(position) =>
                 sendPlaybackEvent("seek", position)
               }
+              onPosition={(position) => {
+                sendPlaybackEvent("position", position);
+                checkTrivia(position);
+              }}
             />
 
+            {/* AI Timeline Trivia Card */}
+            {triviaEnabled && activeTrivia && (
+              <div className="trivia-card">
+                <div className="trivia-card-header">
+                  <span>🧠 AI Movie Trivia</span>
+                  <span>Interesting Fact</span>
+                </div>
+
+                <p>{activeTrivia.payload?.text}</p>
+              </div>
+            )}
           </div>
         )}
 
         {/* Real-time Chat */}
-<ChatPanel
-  messages={chatMessages}
-  onSendMessage={sendChatMessage}
-  currentUser={currentUser}
-/>
+        <ChatPanel
+          messages={chatMessages}
+          onSendMessage={sendChatMessage}
+          currentUser={currentUser}
+        />
 
         {/* Room Settings */}
         <div className="room-features">
-
           <p>
             <strong>Privacy:</strong>{" "}
             {room.is_private ? "Private" : "Public"}
@@ -439,9 +712,7 @@ const sendChatMessage = (message) => {
             <strong>Voting:</strong>{" "}
             {room.voting_enabled ? "Enabled" : "Disabled"}
           </p>
-
         </div>
-
       </div>
     </div>
   );
