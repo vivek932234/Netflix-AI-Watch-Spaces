@@ -4,6 +4,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import api from "../services/api";
 import VideoPlayer from "../components/VideoPlayer";
 import ChatPanel from "../components/ChatPanel";
+import AIAssistant from "../components/AIAssistant";
 
 function WatchRoomDetails() {
   const { roomId } = useParams();
@@ -27,6 +28,10 @@ function WatchRoomDetails() {
   // AI Timeline Trivia
   const [activeTrivia, setActiveTrivia] = useState(null);
   const [triviaEnabled, setTriviaEnabled] = useState(true);
+  const [currentPosition, setCurrentPosition] = useState(0);
+
+  const [subtitleLanguage, setSubtitleLanguage] = useState("en");
+  const [localizedSubtitles, setLocalizedSubtitles] = useState([]);
 
   const lastTriviaIdRef = useRef(null);
   const socketRef = useRef(null);
@@ -52,6 +57,36 @@ function WatchRoomDetails() {
       setRefreshing(false);
     }
   }, [roomId]);
+
+  const fetchLocalizedSubtitles = useCallback(async () => {
+  if (!room?.title_id) return;
+
+  try {
+    const response = await api.get(
+      `/titles/${room.title_id}/timeline`,
+      {
+        params: {
+          start_seconds: 0
+        }
+      }
+    );
+
+
+
+
+   const subtitleEvents = response.data.filter(
+  (event) => event.event_type === "subtitle"
+);
+
+setLocalizedSubtitles(subtitleEvents);
+  } catch (err) {
+    console.error("Unable to load localized subtitles:", err);
+  }
+}, [room?.title_id]);
+
+useEffect(() => {
+  fetchLocalizedSubtitles();
+}, [fetchLocalizedSubtitles]);
 
   // Fetch logged-in user
   const fetchCurrentUser = async () => {
@@ -619,6 +654,21 @@ if (data.type === "trivia_toggle") {
           <div className="room-video-section">
             <h2>Now Watching: {room.title_name}</h2>
 
+            <div className="subtitle-language-control">
+  <label htmlFor="subtitle-language">
+    Subtitle Language:
+  </label>
+
+  <select
+    id="subtitle-language"
+    value={subtitleLanguage}
+    onChange={(e) => setSubtitleLanguage(e.target.value)}
+  >
+    <option value="en">English (Original)</option>
+    <option value="hi">Hindi</option>
+  </select>
+</div>
+
             {room.poster_path && (
               <img
                 src={`https://image.tmdb.org/t/p/w500${room.poster_path}`}
@@ -660,6 +710,9 @@ if (data.type === "trivia_toggle") {
               }
               isHost={isHost}
               playbackCommand={playbackCommand}
+              subtitleLanguage={subtitleLanguage}
+localizedSubtitles={localizedSubtitles}
+currentPosition={currentPosition}
               onPlay={(position) =>
                 sendPlaybackEvent("play", position)
               }
@@ -670,9 +723,14 @@ if (data.type === "trivia_toggle") {
                 sendPlaybackEvent("seek", position)
               }
               onPosition={(position) => {
-                sendPlaybackEvent("position", position);
-                checkTrivia(position);
-              }}
+  setCurrentPosition(position);
+
+  if (isHost) {
+    sendPlaybackEvent("position", position);
+  }
+
+  checkTrivia(position);
+}}
             />
 
             {/* AI Timeline Trivia Card */}
@@ -695,6 +753,11 @@ if (data.type === "trivia_toggle") {
           onSendMessage={sendChatMessage}
           currentUser={currentUser}
         />
+
+        <AIAssistant
+  roomId={roomId}
+  currentPosition={currentPosition}
+/>
 
         {/* Room Settings */}
         <div className="room-features">

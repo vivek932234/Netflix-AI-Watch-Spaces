@@ -41,6 +41,13 @@ class SubtitleService:
                     + values[3] / 1000
                 )
 
+                end_seconds = (
+                    values[4] * 3600
+                    + values[5] * 60
+                    + values[6]
+                    + values[7] / 1000
+                )
+
                 content = block[match.end():]
 
             elif file_type == "vtt":
@@ -55,6 +62,12 @@ class SubtitleService:
                     values[0] * 60
                     + values[1]
                     + values[2] / 1000
+                )
+
+                end_seconds = (
+                    values[3] * 60
+                    + values[4]
+                    + values[5] / 1000
                 )
 
                 content = block[match.end():]
@@ -75,7 +88,8 @@ class SubtitleService:
 
             if text:
                 segments.append({
-                    "start_seconds": int(start_seconds),
+                    "start_seconds": start_seconds,
+                    "end_seconds": end_seconds,
                     "text": text
                 })
 

@@ -5,6 +5,9 @@ import YouTube from "react-youtube";
 function VideoPlayer({
   videoUrl,
   isHost,
+  subtitleLanguage = "en",
+  localizedSubtitles = [],
+  currentPosition = 0,
   onPlay = () => {},
   onPause = () => {},
   onSeek = () => {},
@@ -13,6 +16,26 @@ function VideoPlayer({
 }) {
   const videoRef = useRef(null);
   const youtubePlayerRef = useRef(null);
+
+  const activeSubtitle = localizedSubtitles.find((event) => {
+  const payload = event.payload || {};
+
+  const languageMatches =
+    subtitleLanguage === "en"
+      ? (!payload.language || payload.language === "en") &&
+        payload.variant !== "localized"
+      : payload.language === subtitleLanguage;
+
+  const start = payload.start_seconds ?? event.ts_seconds;
+  const end = payload.end_seconds ?? start + 3;
+
+  return (
+    languageMatches &&
+    currentPosition >= start &&
+    currentPosition <= (end > start ? end : start + 3)
+  );
+});
+
 
   const isApplyingRemoteCommand = useRef(false);
   const remoteCommandTimeout = useRef(null);
@@ -155,6 +178,7 @@ function VideoPlayer({
     if (!isYouTube || !isHost) return;
 
     const interval = setInterval(() => {
+
       const player = youtubePlayerRef.current;
 
       if (!player || isApplyingRemoteCommand.current) return;
@@ -205,19 +229,20 @@ function VideoPlayer({
   }, [isYouTube, isHost, onSeek]);
 
   // Send host playback position every 500 miliseconds
-  useEffect(() => {
-    if (!isHost) return;
 
+  // Track local playback position for AI Assistant.
+  // Only the host broadcasts playback position to other participants.
+  useEffect(() => {
     const interval = setInterval(() => {
       let position = null;
       let isPlaying = false;
 
       if (isYouTube && youtubePlayerRef.current) {
         const player = youtubePlayerRef.current;
+        const state = player.getPlayerState();
 
-        isPlaying = player.getPlayerState() === 1;
+        isPlaying = state === 1;
         position = player.getCurrentTime();
-
       } else if (videoRef.current) {
         const video = videoRef.current;
 
@@ -232,12 +257,11 @@ function VideoPlayer({
       ) {
         onPosition(position);
       }
-
     }, 500);
 
     return () => clearInterval(interval);
-
   }, [isHost, isYouTube, onPosition]);
+
 
   // Handle YouTube player state changes
   const handleYouTubeStateChange = (event) => {
@@ -283,43 +307,49 @@ function VideoPlayer({
     },
   };
 
-  return (
-    <div className="video-player">
-      {isYouTube && youtubeId ? (
-        <YouTube
-          videoId={youtubeId}
-          opts={youtubeOptions}
-          onReady={handleYouTubeReady}
-          onStateChange={handleYouTubeStateChange}
-        />
-      ) : (
-        <video
-          ref={videoRef}
-          src={videoUrl}
-          controls={isHost}
-          playsInline
-          width="100%"
-          onPlay={handlePlay}
-          onPause={handlePause}
-          onSeeked={handleSeek}
-        >
-          Your browser does not support HTML5 video.
-        </video>
-      )}
+ return (
+  <div className="video-player">
+    {isYouTube && youtubeId ? (
+      <YouTube
+        videoId={youtubeId}
+        opts={youtubeOptions}
+        onReady={handleYouTubeReady}
+        onStateChange={handleYouTubeStateChange}
+      />
+    ) : (
+      <video
+        ref={videoRef}
+        src={videoUrl}
+        controls={isHost}
+        playsInline
+        width="100%"
+        onPlay={handlePlay}
+        onPause={handlePause}
+        onSeeked={handleSeek}
+      >
+        Your browser does not support HTML5 video.
+      </video>
+    )}
 
-      {!isHost && (
-        <p className="sync-message">
-          Watching in sync with the host
-        </p>
-      )}
+    {activeSubtitle && (
+      <div className="subtitle-overlay">
+        {activeSubtitle.payload.text}
+      </div>
+    )}
 
-      {isYouTube && (
-        <p className="sync-message">
-          YouTube trailer preview
-        </p>
-      )}
-    </div>
-  );
+    {!isHost && (
+      <p className="sync-message">
+        Watching in sync with the host
+      </p>
+    )}
+
+    {isYouTube && (
+      <p className="sync-message">
+        YouTube trailer preview
+      </p>
+    )}
+  </div>
+);
 }
 
 export default VideoPlayer;

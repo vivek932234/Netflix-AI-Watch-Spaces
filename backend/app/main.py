@@ -19,6 +19,7 @@ from app.routers.websocket import router as websocket_router
 from app.routers.chat import router as chat_router
 from app.routers.timeline import router as timeline_router
 from app.routers import tmdb
+from app.routers.ai_qa import router as ai_qa_router
 
 app = FastAPI(
     title="Netflix AI Watch Spaces",
@@ -48,6 +49,7 @@ app.include_router(websocket_router)
 app.include_router(chat_router)
 app.include_router(timeline_router)
 app.include_router(tmdb.router)
+app.include_router(ai_qa_router)
 
 @app.get("/")
 def home():

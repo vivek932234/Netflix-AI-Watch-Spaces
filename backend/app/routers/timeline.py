@@ -20,12 +20,26 @@ from app.services.trivia_service import get_trivia_for_timestamp
 from app.services.subtitle_service import subtitle_service
 from app.services.gemini_service import gemini_service
 
+from pydantic import BaseModel, Field
+from app.core.dependencies import get_current_user
+from app.models.user import User
+from app.services.subtitle_localization_service import (
+    subtitle_localization_service
+)
 
 router = APIRouter(
     prefix="/titles",
     tags=["Timeline Events"]
 )
 
+class LocalizedSubtitleRequest(BaseModel):
+    original_text: str = Field(min_length=1)
+    localized_text: str = Field(min_length=1)
+    language: str
+    track_id: str = Field(min_length=1)
+    version: int = Field(default=1, ge=1)
+    timestamp_seconds: int = Field(ge=0)
+    trailer_id: str
 
 @router.get(
     "/{title_id}/timeline",
@@ -122,7 +136,6 @@ async def upload_trailer_subtitles(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    # 1. Verify movie
     title = db.query(Title).filter(
         Title.id == title_id
     ).first()
@@ -131,12 +144,8 @@ async def upload_trailer_subtitles(
         raise HTTPException(404, "Movie not found")
 
     if not title.trailer_url:
-        raise HTTPException(
-            400,
-            "This movie does not have a trailer URL."
-        )
+        raise HTTPException(400, "This movie does not have a trailer URL.")
 
-    # 2. Validate file extension
     filename = (file.filename or "").lower()
 
     if not filename.endswith((".srt", ".vtt")):
@@ -145,73 +154,80 @@ async def upload_trailer_subtitles(
             "Only SRT and VTT subtitle files are supported."
         )
 
-    # 3. Read subtitle file with a size limit
     content = await file.read(2 * 1024 * 1024 + 1)
 
     if len(content) > 2 * 1024 * 1024:
-        raise HTTPException(
-            413,
-            "Subtitle file must be smaller than 2 MB."
-        )
+        raise HTTPException(413, "Subtitle file must be smaller than 2 MB.")
 
     try:
         subtitle_text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise HTTPException(
-            400,
-            "Subtitle file must use UTF-8 encoding."
-        )
+        raise HTTPException(400, "Subtitle file must use UTF-8 encoding.")
     finally:
         await file.close()
 
     file_type = "vtt" if filename.endswith(".vtt") else "srt"
 
-    # 4. Parse timestamped subtitle segments
     segments = subtitle_service.parse_subtitle_text(
         subtitle_text,
         file_type
     )
 
     if not segments:
-        raise HTTPException(
-            400,
-            "No valid timestamped subtitles were found."
-        )
+        raise HTTPException(400, "No valid timestamped subtitles were found.")
 
-    # 5. Extract the YouTube trailer ID
     trailer_match = re.search(
         r"(?:youtube\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{11})",
         title.trailer_url
     )
 
     if not trailer_match:
-        raise HTTPException(
-            400,
-            "Could not identify a YouTube trailer ID."
-        )
+        raise HTTPException(400, "Could not identify the YouTube trailer ID.")
 
     trailer_id = trailer_match.group(1)
 
-    # 6. Avoid duplicate upload processing
-    existing = db.query(TimelineEvent).filter(
-        TimelineEvent.title_id == title_id,
-        TimelineEvent.event_type == "trivia",
-        TimelineEvent.payload["source_type"].astext == "trailer_subtitle",
-        TimelineEvent.payload["trailer_id"].astext == trailer_id
-    ).first()
-
-    if existing:
-        return {
-            "status": "already_exists",
-            "message": "Trailer trivia has already been generated.",
-            "events_created": 0
-        }
-
-    # 7. Generate trivia using Gemini
-    generated_events = []
-    batch_size = 40
-
     try:
+        # Check whether subtitles were already uploaded for this trailer.
+        existing = db.query(TimelineEvent).filter(
+            TimelineEvent.title_id == title_id,
+            TimelineEvent.event_type == "subtitle",
+            TimelineEvent.payload["trailer_id"].astext == trailer_id
+        ).first()
+
+        if existing:
+            return {
+                "status": "already_exists",
+                "message": "Subtitles have already been uploaded.",
+                "events_created": 0
+            }
+
+        # Save every original subtitle segment.
+        subtitle_events = []
+
+        for segment in segments:
+            subtitle_events.append(
+                TimelineEvent(
+                    title_id=title.id,
+                    ts_seconds=int(segment["start_seconds"]),
+                    event_type="subtitle",
+                    payload={
+                        "text": segment["text"],
+                        "start_seconds": segment["start_seconds"],
+                        "end_seconds": segment["end_seconds"],
+                        "source_excerpt": segment["text"],
+                        "source_type": "trailer_subtitle",
+                        "trailer_id": trailer_id
+                    }
+                )
+            )
+
+        db.add_all(subtitle_events)
+        db.flush()
+
+        # Preserve the existing Gemini trivia generation.
+        generated_events = []
+        batch_size = 40
+
         for index in range(0, len(segments), batch_size):
             batch = segments[index:index + batch_size]
 
@@ -227,7 +243,7 @@ async def upload_trailer_subtitles(
                 matching_segment = next(
                     (
                         segment for segment in batch
-                        if segment["start_seconds"] == timestamp
+                        if int(segment["start_seconds"]) == timestamp
                         and excerpt.casefold() in segment["text"].casefold()
                     ),
                     None
@@ -250,12 +266,6 @@ async def upload_trailer_subtitles(
                     )
                 )
 
-        if not generated_events:
-            return {
-                "status": "no_trivia_generated",
-                "events_created": 0
-            }
-
         db.add_all(generated_events)
         db.commit()
 
@@ -264,14 +274,72 @@ async def upload_trailer_subtitles(
             "movie": title.name,
             "trailer_id": trailer_id,
             "subtitle_segments": len(segments),
-            "events_created": len(generated_events)
+            "subtitle_events_created": len(subtitle_events),
+            "trivia_events_created": len(generated_events)
         }
 
     except Exception as error:
         db.rollback()
-        print("TRAILER TRIVIA ERROR:", repr(error))
+        print("TRAILER SUBTITLE UPLOAD ERROR:", repr(error))
 
         raise HTTPException(
             502,
-            "Trailer trivia generation failed. Check backend logs."
+            "Subtitle processing failed. Check backend logs."
         )
+
+@router.post("/{title_id}/upload-localized-subtitles")
+def upload_localized_subtitle(
+    title_id: int,
+    request: LocalizedSubtitleRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    title = db.query(Title).filter(
+        Title.id == title_id
+    ).first()
+
+    if not title:
+        raise HTTPException(404, "Movie not found")
+
+    try:
+        payload = subtitle_localization_service.build_localized_payload(
+            original_text=request.original_text,
+            localized_text=request.localized_text,
+            language=request.language,
+            track_id=request.track_id,
+            version=request.version
+        )
+
+        payload.update({
+            "start_seconds": request.timestamp_seconds,
+            "end_seconds": request.timestamp_seconds + 3,
+            "trailer_id": request.trailer_id,
+            "created_by": current_user.id
+        })
+
+        event = TimelineEvent(
+            title_id=title_id,
+            ts_seconds=request.timestamp_seconds,
+            event_type="subtitle",
+            payload=payload
+        )
+
+        db.add(event)
+        db.commit()
+        db.refresh(event)
+
+        return {
+            "status": "success",
+            "message": "Localized subtitle saved successfully",
+            "event_id": event.id,
+            "payload": event.payload
+        }
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(400, str(error))
+
+    except Exception as error:
+        db.rollback()
+        print("LOCALIZED SUBTITLE ERROR:", repr(error))
+        raise HTTPException(500, "Could not save localized subtitle")

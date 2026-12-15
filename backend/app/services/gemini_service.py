@@ -1,7 +1,7 @@
 
 import json
 import httpx
-
+import asyncio
 from app.core.config import settings
 
 
@@ -122,6 +122,75 @@ Return an empty trivia array if no useful trivia can be supported.
                 })
 
         return validated_trivia
+
+
+
+    async def generate_qa_answer(self, prompt: str):
+        if not self.api_key:
+            raise ValueError("Gemini API key is not configured.")
+
+        url = (
+            f"https://generativelanguage.googleapis.com/"
+            f"v1beta/models/{self.model}:generateContent"
+        )
+
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt}
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.1
+            }
+        }
+
+        retryable_statuses = {429, 500, 502, 503, 504}
+
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            for attempt in range(3):
+                try:
+                    response = await client.post(
+                        url,
+                        headers={
+                            "x-goog-api-key": self.api_key,
+                            "Content-Type": "application/json"
+                        },
+                        json=payload
+                    )
+
+                    if response.status_code in retryable_statuses:
+                        response.raise_for_status()
+
+                    response.raise_for_status()
+
+                    result = response.json()
+
+                    generated_text = (
+                        result["candidates"][0]
+                        ["content"]["parts"][0]["text"]
+                    )
+
+                    return json.loads(generated_text)
+
+                except httpx.HTTPStatusError as error:
+                    if (
+                        error.response.status_code not in retryable_statuses
+                        or attempt == 2
+                    ):
+                        raise
+
+                    await asyncio.sleep(2 ** (attempt + 1))
+
+                except (httpx.TimeoutException, httpx.TransportError):
+                    if attempt == 2:
+                        raise
+
+                    await asyncio.sleep(2 ** (attempt + 1))
+
 
 
 gemini_service = GeminiService()
