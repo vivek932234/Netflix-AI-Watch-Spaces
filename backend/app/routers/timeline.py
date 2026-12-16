@@ -7,7 +7,8 @@ from fastapi import (
     HTTPException,
     Query,
     UploadFile,
-    File
+    File,
+    Form
 )
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,7 @@ from app.schemas.timeline_event import TimelineEventResponse
 from app.services.trivia_service import get_trivia_for_timestamp
 from app.services.subtitle_service import subtitle_service
 from app.services.gemini_service import gemini_service
+from app.models.subtitle_track import SubtitleTrack
 
 from pydantic import BaseModel, Field
 from app.core.dependencies import get_current_user
@@ -147,6 +149,7 @@ async def upload_trailer_subtitles(
         raise HTTPException(400, "This movie does not have a trailer URL.")
 
     filename = (file.filename or "").lower()
+    print("RECEIVED SUBTITLE FILENAME:", repr(file.filename))
 
     if not filename.endswith((".srt", ".vtt")):
         raise HTTPException(
@@ -343,3 +346,234 @@ def upload_localized_subtitle(
         db.rollback()
         print("LOCALIZED SUBTITLE ERROR:", repr(error))
         raise HTTPException(500, "Could not save localized subtitle")
+
+
+@router.post("/{title_id}/upload-subtitle-track")
+async def upload_subtitle_track(
+    title_id: int,
+    file: UploadFile = File(...),
+    language: str = Form(...),
+    track_id: str = Form(...),
+    version: int = Form(1, ge=1),
+    db: Session = Depends(get_db),
+):
+    title = db.query(Title).filter(
+        Title.id == title_id
+    ).first()
+
+    if not title:
+        raise HTTPException(404, "Movie not found")
+
+    if not title.trailer_url:
+        raise HTTPException(400, "This movie has no trailer URL.")
+
+    filename = (file.filename or "").lower()
+
+    if not filename.endswith((".srt", ".vtt")):
+        raise HTTPException(
+            400,
+            "Only SRT and VTT subtitle files are supported."
+        )
+
+    if not track_id.strip():
+        raise HTTPException(400, "Track ID cannot be empty.")
+
+    content = await file.read(2 * 1024 * 1024 + 1)
+
+    if len(content) > 2 * 1024 * 1024:
+        await file.close()
+        raise HTTPException(
+            413,
+            "Subtitle file must be smaller than 2 MB."
+        )
+
+    try:
+        subtitle_text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(
+            400,
+            "Subtitle file must use UTF-8 encoding."
+        )
+    finally:
+        await file.close()
+
+    file_type = "vtt" if filename.endswith(".vtt") else "srt"
+
+    try:
+        language = language.strip().lower()
+
+        language_name = (
+            subtitle_localization_service
+            .validate_track_language(language)
+        )
+
+        segments = subtitle_service.parse_subtitle_text(
+            subtitle_text,
+            file_type
+        )
+
+        if not segments:
+            raise HTTPException(
+                400,
+                "No valid subtitle segments were found."
+            )
+
+        trailer_match = re.search(
+            r"(?:youtube\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{11})",
+            title.trailer_url
+        )
+
+        if not trailer_match:
+            raise HTTPException(
+                400,
+                "Could not identify the YouTube trailer ID."
+            )
+
+        trailer_id = trailer_match.group(1)
+
+        existing_track = db.query(SubtitleTrack).filter(
+            SubtitleTrack.title_id == title_id,
+            SubtitleTrack.trailer_id == trailer_id,
+            SubtitleTrack.track_id == track_id.strip(),
+            SubtitleTrack.version == version
+        ).first()
+
+        if existing_track:
+            raise HTTPException(
+                409,
+                "This subtitle track version already exists."
+            )
+
+        track = SubtitleTrack(
+            title_id=title_id,
+            trailer_id=trailer_id,
+            track_id=track_id.strip(),
+            language=language,
+            version=version,
+            is_active=True,
+            source_filename=file.filename
+        )
+
+        # Deactivate the previous versions of this track.
+        previous_tracks = db.query(SubtitleTrack).filter(
+            SubtitleTrack.title_id == title_id,
+            SubtitleTrack.trailer_id == trailer_id,
+            SubtitleTrack.track_id == track_id.strip(),
+            SubtitleTrack.is_active.is_(True)
+        ).all()
+
+        for previous_track in previous_tracks:
+            previous_track.is_active = False
+
+        db.add(track)
+        db.flush()
+
+        subtitle_events = []
+
+        variant = "original" if language == "en" else "localized"
+
+        for segment in segments:
+            payload = {
+                "text": segment["text"],
+                "language": language,
+                "language_name": language_name,
+                "track_id": track.track_id,
+                "version": version,
+                "variant": variant,
+                "start_seconds": segment["start_seconds"],
+                "end_seconds": segment["end_seconds"],
+                "source_excerpt": segment["text"],
+                "source_type": "subtitle_track",
+                "trailer_id": trailer_id,
+                "track_record_id": track.id
+            }
+
+            subtitle_events.append(
+                TimelineEvent(
+                    title_id=title_id,
+                    ts_seconds=int(segment["start_seconds"]),
+                    event_type="subtitle",
+                    payload=payload
+                )
+            )
+
+        db.add_all(subtitle_events)
+        db.commit()
+        db.refresh(track)
+
+        return {
+            "status": "success",
+            "message": "Subtitle track uploaded successfully.",
+            "track": {
+                "id": track.id,
+                "track_id": track.track_id,
+                "language": track.language,
+                "language_name": subtitle_localization_service.SUPPORTED_LANGUAGES.get(
+    track.language,
+    track.language
+),
+                "version": track.version,
+                "is_active": track.is_active,
+                "filename": track.source_filename
+            },
+            "subtitle_segments_created": len(subtitle_events)
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(400, str(error))
+
+    except Exception as error:
+        db.rollback()
+        print("SUBTITLE TRACK UPLOAD ERROR:", repr(error))
+        raise HTTPException(
+            500,
+            "Could not upload subtitle track."
+        )
+
+
+
+@router.get("/{title_id}/subtitle-tracks")
+def get_subtitle_tracks(
+    title_id: int,
+    db: Session = Depends(get_db)
+):
+    title = db.query(Title).filter(
+        Title.id == title_id
+    ).first()
+
+    if not title:
+        raise HTTPException(404, "Movie not found")
+
+    tracks = db.query(SubtitleTrack).filter(
+        SubtitleTrack.title_id == title_id
+    ).order_by(
+        SubtitleTrack.language.asc(),
+        SubtitleTrack.version.desc()
+    ).all()
+
+    return {
+        "title_id": title_id,
+        "movie": title.name,
+        "total_tracks": len(tracks),
+        "tracks": [
+            {
+                "id": track.id,
+                "track_id": track.track_id,
+                "language": track.language,
+                "language_name": subtitle_localization_service.SUPPORTED_LANGUAGES.get(
+    track.language,
+    track.language
+),
+                "version": track.version,
+                "is_active": track.is_active,
+                "filename": track.source_filename,
+                "created_at": track.created_at
+            }
+            for track in tracks
+        ]
+    }

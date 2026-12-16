@@ -12,6 +12,7 @@ from app.models import (
     WatchSpaceParticipant,
     ChatMessage,
     TimelineEvent,
+    SubtitleTrack,
 )
 from app.routers.auth import router as auth_router
 from app.routers.titles import router as titles_router

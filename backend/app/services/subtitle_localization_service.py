@@ -9,6 +9,14 @@ class SubtitleLocalizationService:
         "hi": "Hindi",
     }
 
+    def validate_track_language(self, language: str) -> str:
+        language = language.strip().lower()
+
+        if language not in self.SUPPORTED_LANGUAGES:
+            raise ValueError("Unsupported subtitle language.")
+
+        return self.SUPPORTED_LANGUAGES[language]
+
     def build_localized_payload(
         self,
         original_text: str,

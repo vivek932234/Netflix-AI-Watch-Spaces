@@ -17,26 +17,6 @@ function VideoPlayer({
   const videoRef = useRef(null);
   const youtubePlayerRef = useRef(null);
 
-  const activeSubtitle = localizedSubtitles.find((event) => {
-  const payload = event.payload || {};
-
-  const languageMatches =
-    subtitleLanguage === "en"
-      ? (!payload.language || payload.language === "en") &&
-        payload.variant !== "localized"
-      : payload.language === subtitleLanguage;
-
-  const start = payload.start_seconds ?? event.ts_seconds;
-  const end = payload.end_seconds ?? start + 3;
-
-  return (
-    languageMatches &&
-    currentPosition >= start &&
-    currentPosition <= (end > start ? end : start + 3)
-  );
-});
-
-
   const isApplyingRemoteCommand = useRef(false);
   const remoteCommandTimeout = useRef(null);
 
@@ -44,6 +24,7 @@ function VideoPlayer({
   const lastObservedAt = useRef(null);
   const lastObservedState = useRef(null);
 
+  // Identify YouTube videos
   const isYouTube =
     videoUrl?.includes("youtube.com/embed/") ||
     videoUrl?.includes("youtu.be/");
@@ -60,6 +41,75 @@ function VideoPlayer({
 
   const youtubeId = isYouTube ? getYouTubeId(videoUrl) : null;
 
+  // Filter subtitle events for the selected language
+  const languageEvents = localizedSubtitles.filter((event) => {
+    const payload = event.payload || {};
+
+    return payload.language === subtitleLanguage;
+  });
+
+  // Prefer uploaded subtitle tracks over older subtitle events.
+  // If multiple versions exist, use the highest version.
+  const uploadedTrackEvents = languageEvents.filter((event) => {
+    const payload = event.payload || {};
+
+    return payload.source_type === "subtitle_track";
+  });
+
+  const latestTrackVersion =
+    uploadedTrackEvents.length > 0
+      ? Math.max(
+          ...uploadedTrackEvents.map(
+            (event) => Number(event.payload?.version) || 1
+          )
+        )
+      : null;
+
+  const selectedSubtitleEvents =
+    uploadedTrackEvents.length > 0
+      ? uploadedTrackEvents.filter(
+          (event) =>
+            (Number(event.payload?.version) || 1) ===
+            latestTrackVersion
+        )
+      : localizedSubtitles.filter((event) => {
+          const payload = event.payload || {};
+
+          if (event.event_type !== "subtitle") {
+            return false;
+          }
+
+          if (subtitleLanguage === "en") {
+            return (
+              (!payload.language || payload.language === "en") &&
+              payload.variant !== "localized"
+            );
+          }
+
+          return payload.language === subtitleLanguage;
+        });
+
+  // Find the subtitle active at the current playback position
+  const activeSubtitle = selectedSubtitleEvents.find((event) => {
+    const payload = event.payload || {};
+
+    const start = Number(
+      payload.start_seconds ?? event.ts_seconds
+    );
+
+    const end = Number(
+      payload.end_seconds ?? start + 3
+    );
+
+    return (
+      Number.isFinite(start) &&
+      Number.isFinite(end) &&
+      currentPosition >= start &&
+      currentPosition <= (end > start ? end : start + 3)
+    );
+  });
+
+  // Handle YouTube player ready
   const handleYouTubeReady = (event) => {
     youtubePlayerRef.current = event.target;
 
@@ -91,11 +141,11 @@ function VideoPlayer({
       const player = youtubePlayerRef.current;
 
       if (type === "sync") {
-        const currentPosition = player.getCurrentTime();
+        const playerPosition = player.getCurrentTime();
 
         if (
           validPosition &&
-          Math.abs(currentPosition - position) > 1.5
+          Math.abs(playerPosition - position) > 1.5
         ) {
           player.seekTo(position, true);
         }
@@ -123,7 +173,6 @@ function VideoPlayer({
         lastObservedTime.current = position;
         lastObservedAt.current = Date.now();
       }
-
     } else if (videoRef.current) {
       const video = videoRef.current;
 
@@ -137,7 +186,10 @@ function VideoPlayer({
 
         if (status === "playing" && video.paused) {
           video.play().catch((error) => {
-            console.error("Unable to resume synchronized video:", error);
+            console.error(
+              "Unable to resume synchronized video:",
+              error
+            );
           });
         } else if (status === "paused" && !video.paused) {
           video.pause();
@@ -149,7 +201,10 @@ function VideoPlayer({
 
         if (type === "play") {
           video.play().catch((error) => {
-            console.error("Unable to play synchronized video:", error);
+            console.error(
+              "Unable to play synchronized video:",
+              error
+            );
           });
         } else if (type === "pause") {
           video.pause();
@@ -161,7 +216,6 @@ function VideoPlayer({
       isApplyingRemoteCommand.current = false;
       remoteCommandTimeout.current = null;
     }, 1000);
-
   }, [playbackCommand, isYouTube]);
 
   // Clean up remote command timeout
@@ -178,7 +232,6 @@ function VideoPlayer({
     if (!isYouTube || !isHost) return;
 
     const interval = setInterval(() => {
-
       const player = youtubePlayerRef.current;
 
       if (!player || isApplyingRemoteCommand.current) return;
@@ -205,7 +258,8 @@ function VideoPlayer({
         return;
       }
 
-      const elapsed = (now - lastObservedAt.current) / 1000;
+      const elapsed =
+        (now - lastObservedAt.current) / 1000;
 
       const expectedTime =
         lastObservedTime.current +
@@ -221,17 +275,12 @@ function VideoPlayer({
       lastObservedTime.current = currentTime;
       lastObservedAt.current = now;
       lastObservedState.current = playerState;
-
     }, 500);
 
     return () => clearInterval(interval);
-
   }, [isYouTube, isHost, onSeek]);
 
-  // Send host playback position every 500 miliseconds
-
-  // Track local playback position for AI Assistant.
-  // Only the host broadcasts playback position to other participants.
+  // Track local playback position for AI Assistant
   useEffect(() => {
     const interval = setInterval(() => {
       let position = null;
@@ -260,8 +309,7 @@ function VideoPlayer({
     }, 500);
 
     return () => clearInterval(interval);
-  }, [isHost, isYouTube, onPosition]);
-
+  }, [isYouTube, onPosition]);
 
   // Handle YouTube player state changes
   const handleYouTubeStateChange = (event) => {
@@ -279,23 +327,36 @@ function VideoPlayer({
 
   // HTML5 video handlers
   const handlePlay = () => {
-    if (isHost && !isApplyingRemoteCommand.current && videoRef.current) {
+    if (
+      isHost &&
+      !isApplyingRemoteCommand.current &&
+      videoRef.current
+    ) {
       onPlay(videoRef.current.currentTime);
     }
   };
 
   const handlePause = () => {
-    if (isHost && !isApplyingRemoteCommand.current && videoRef.current) {
+    if (
+      isHost &&
+      !isApplyingRemoteCommand.current &&
+      videoRef.current
+    ) {
       onPause(videoRef.current.currentTime);
     }
   };
 
   const handleSeek = () => {
-    if (isHost && !isApplyingRemoteCommand.current && videoRef.current) {
+    if (
+      isHost &&
+      !isApplyingRemoteCommand.current &&
+      videoRef.current
+    ) {
       onSeek(videoRef.current.currentTime);
     }
   };
 
+  // YouTube player options
   const youtubeOptions = {
     width: "100%",
     height: "450",
@@ -307,49 +368,50 @@ function VideoPlayer({
     },
   };
 
- return (
-  <div className="video-player">
-    {isYouTube && youtubeId ? (
-      <YouTube
-        videoId={youtubeId}
-        opts={youtubeOptions}
-        onReady={handleYouTubeReady}
-        onStateChange={handleYouTubeStateChange}
-      />
-    ) : (
-      <video
-        ref={videoRef}
-        src={videoUrl}
-        controls={isHost}
-        playsInline
-        width="100%"
-        onPlay={handlePlay}
-        onPause={handlePause}
-        onSeeked={handleSeek}
-      >
-        Your browser does not support HTML5 video.
-      </video>
-    )}
+  return (
+    <div className="video-player">
+      {isYouTube && youtubeId ? (
+        <YouTube
+          videoId={youtubeId}
+          opts={youtubeOptions}
+          onReady={handleYouTubeReady}
+          onStateChange={handleYouTubeStateChange}
+        />
+      ) : (
+        <video
+          ref={videoRef}
+          src={videoUrl}
+          controls={isHost}
+          playsInline
+          width="100%"
+          onPlay={handlePlay}
+          onPause={handlePause}
+          onSeeked={handleSeek}
+        >
+          Your browser does not support HTML5 video.
+        </video>
+      )}
 
-    {activeSubtitle && (
-      <div className="subtitle-overlay">
-        {activeSubtitle.payload.text}
-      </div>
-    )}
+      {/* Selected language subtitle */}
+      {activeSubtitle && (
+        <div className="subtitle-overlay">
+          {activeSubtitle.payload.text}
+        </div>
+      )}
 
-    {!isHost && (
-      <p className="sync-message">
-        Watching in sync with the host
-      </p>
-    )}
+      {!isHost && (
+        <p className="sync-message">
+          Watching in sync with the host
+        </p>
+      )}
 
-    {isYouTube && (
-      <p className="sync-message">
-        YouTube trailer preview
-      </p>
-    )}
-  </div>
-);
+      {isYouTube && (
+        <p className="sync-message">
+          YouTube trailer preview
+        </p>
+      )}
+    </div>
+  );
 }
 
 export default VideoPlayer;

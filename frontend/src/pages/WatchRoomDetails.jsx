@@ -30,8 +30,10 @@ function WatchRoomDetails() {
   const [triviaEnabled, setTriviaEnabled] = useState(true);
   const [currentPosition, setCurrentPosition] = useState(0);
 
+  // Subtitle states
   const [subtitleLanguage, setSubtitleLanguage] = useState("en");
   const [localizedSubtitles, setLocalizedSubtitles] = useState([]);
+  const [availableSubtitleTracks, setAvailableSubtitleTracks] = useState([]);
 
   const lastTriviaIdRef = useRef(null);
   const socketRef = useRef(null);
@@ -58,35 +60,56 @@ function WatchRoomDetails() {
     }
   }, [roomId]);
 
+  // Fetch subtitle tracks and subtitle timeline events
   const fetchLocalizedSubtitles = useCallback(async () => {
-  if (!room?.title_id) return;
+    if (!room?.title_id) return;
 
-  try {
-    const response = await api.get(
-      `/titles/${room.title_id}/timeline`,
-      {
-        params: {
-          start_seconds: 0
+    try {
+      // Fetch available subtitle tracks
+      const tracksResponse = await api.get(
+        `/titles/${room.title_id}/subtitle-tracks`
+      );
+
+      const activeTracks = (tracksResponse.data.tracks || []).filter(
+        (track) => track.is_active
+      );
+
+      setAvailableSubtitleTracks(activeTracks);
+
+      // Keep selected language if available
+      setSubtitleLanguage((currentLanguage) => {
+        const languageExists = activeTracks.some(
+          (track) => track.language === currentLanguage
+        );
+
+        return languageExists
+          ? currentLanguage
+          : activeTracks[0]?.language || "en";
+      });
+
+      // Fetch subtitle timeline events
+      const response = await api.get(
+        `/titles/${room.title_id}/timeline`,
+        {
+          params: {
+            start_seconds: 0,
+          },
         }
-      }
-    );
+      );
 
+      const subtitleEvents = response.data.filter(
+        (event) => event.event_type === "subtitle"
+      );
 
+      setLocalizedSubtitles(subtitleEvents);
+    } catch (err) {
+      console.error("Unable to load subtitle tracks:", err);
+    }
+  }, [room?.title_id]);
 
-
-   const subtitleEvents = response.data.filter(
-  (event) => event.event_type === "subtitle"
-);
-
-setLocalizedSubtitles(subtitleEvents);
-  } catch (err) {
-    console.error("Unable to load localized subtitles:", err);
-  }
-}, [room?.title_id]);
-
-useEffect(() => {
-  fetchLocalizedSubtitles();
-}, [fetchLocalizedSubtitles]);
+  useEffect(() => {
+    fetchLocalizedSubtitles();
+  }, [fetchLocalizedSubtitles]);
 
   // Fetch logged-in user
   const fetchCurrentUser = async () => {
@@ -170,23 +193,25 @@ useEffect(() => {
         console.log("WebSocket message:", data);
 
         if (data.type === "connection") {
-  setWsStatus("Connected to Watch Space");
-  setOnlineParticipants(data.online_participants || []);
+          setWsStatus("Connected to Watch Space");
+          setOnlineParticipants(data.online_participants || []);
 
-  if (typeof data.trivia_enabled === "boolean") {
-    setTriviaEnabled(data.trivia_enabled);
-  }
-}
-if (data.type === "trivia_toggle") {
-  setTriviaEnabled(data.enabled);
+          if (typeof data.trivia_enabled === "boolean") {
+            setTriviaEnabled(data.trivia_enabled);
+          }
+        }
 
-  if (!data.enabled) {
-    setActiveTrivia(null);
-    lastTriviaIdRef.current = null;
-  }
+        if (data.type === "trivia_toggle") {
+          setTriviaEnabled(data.enabled);
 
-  console.log("AI Trivia setting updated:", data.enabled);
-}
+          if (!data.enabled) {
+            setActiveTrivia(null);
+            lastTriviaIdRef.current = null;
+          }
+
+          console.log("AI Trivia setting updated:", data.enabled);
+        }
+
         if (data.type === "user_joined") {
           setOnlineParticipants(data.online_participants || []);
           console.log(`${data.user.username} joined the room`);
@@ -558,6 +583,7 @@ if (data.type === "trivia_toggle") {
         </div>
 
         {error && <div className="room-error">{error}</div>}
+
         {success && (
           <div className="room-success">{success}</div>
         )}
@@ -654,20 +680,36 @@ if (data.type === "trivia_toggle") {
           <div className="room-video-section">
             <h2>Now Watching: {room.title_name}</h2>
 
+            {/* Dynamic Subtitle Language Dropdown */}
             <div className="subtitle-language-control">
-  <label htmlFor="subtitle-language">
-    Subtitle Language:
-  </label>
+              <label htmlFor="subtitle-language">
+                Subtitle Language:
+              </label>
 
-  <select
-    id="subtitle-language"
-    value={subtitleLanguage}
-    onChange={(e) => setSubtitleLanguage(e.target.value)}
-  >
-    <option value="en">English (Original)</option>
-    <option value="hi">Hindi</option>
-  </select>
-</div>
+              <select
+                id="subtitle-language"
+                value={subtitleLanguage}
+                onChange={(e) =>
+                  setSubtitleLanguage(e.target.value)
+                }
+              >
+                {availableSubtitleTracks
+                  .filter(
+                    (track, index, tracks) =>
+                      tracks.findIndex(
+                        (item) => item.language === track.language
+                      ) === index
+                  )
+                  .map((track) => (
+                    <option
+                      key={track.language}
+                      value={track.language}
+                    >
+                      {track.language_name}
+                    </option>
+                  ))}
+              </select>
+            </div>
 
             {room.poster_path && (
               <img
@@ -681,25 +723,28 @@ if (data.type === "trivia_toggle") {
             <div className="trivia-toggle">
               <label>
                 <input
-  type="checkbox"
-  checked={triviaEnabled}
-  disabled={!isHost}
-  onChange={(e) => {
-    const socket = socketRef.current;
+                  type="checkbox"
+                  checked={triviaEnabled}
+                  disabled={!isHost}
+                  onChange={(e) => {
+                    const socket = socketRef.current;
 
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      console.warn("WebSocket is not connected.");
-      return;
-    }
+                    if (
+                      !socket ||
+                      socket.readyState !== WebSocket.OPEN
+                    ) {
+                      console.warn("WebSocket is not connected.");
+                      return;
+                    }
 
-    socket.send(
-      JSON.stringify({
-        type: "trivia_toggle",
-        enabled: e.target.checked,
-      })
-    );
-  }}
-/>
+                    socket.send(
+                      JSON.stringify({
+                        type: "trivia_toggle",
+                        enabled: e.target.checked,
+                      })
+                    );
+                  }}
+                />
                 Enable AI Movie Trivia
               </label>
             </div>
@@ -711,8 +756,8 @@ if (data.type === "trivia_toggle") {
               isHost={isHost}
               playbackCommand={playbackCommand}
               subtitleLanguage={subtitleLanguage}
-localizedSubtitles={localizedSubtitles}
-currentPosition={currentPosition}
+              localizedSubtitles={localizedSubtitles}
+              currentPosition={currentPosition}
               onPlay={(position) =>
                 sendPlaybackEvent("play", position)
               }
@@ -723,14 +768,14 @@ currentPosition={currentPosition}
                 sendPlaybackEvent("seek", position)
               }
               onPosition={(position) => {
-  setCurrentPosition(position);
+                setCurrentPosition(position);
 
-  if (isHost) {
-    sendPlaybackEvent("position", position);
-  }
+                if (isHost) {
+                  sendPlaybackEvent("position", position);
+                }
 
-  checkTrivia(position);
-}}
+                checkTrivia(position);
+              }}
             />
 
             {/* AI Timeline Trivia Card */}
@@ -755,9 +800,9 @@ currentPosition={currentPosition}
         />
 
         <AIAssistant
-  roomId={roomId}
-  currentPosition={currentPosition}
-/>
+          roomId={roomId}
+          currentPosition={currentPosition}
+        />
 
         {/* Room Settings */}
         <div className="room-features">
