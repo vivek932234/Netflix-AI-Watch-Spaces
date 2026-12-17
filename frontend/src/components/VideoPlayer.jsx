@@ -6,6 +6,7 @@ function VideoPlayer({
   videoUrl,
   isHost,
   subtitleLanguage = "en",
+  selectedSubtitleTrack = null,
   localizedSubtitles = [],
   currentPosition = 0,
   onPlay = () => {},
@@ -41,73 +42,57 @@ function VideoPlayer({
 
   const youtubeId = isYouTube ? getYouTubeId(videoUrl) : null;
 
-  // Filter subtitle events for the selected language
-  const languageEvents = localizedSubtitles.filter((event) => {
-    const payload = event.payload || {};
+// Filter subtitle events for the exact selected track
+const selectedSubtitleEvents = selectedSubtitleTrack
+  ? localizedSubtitles.filter((event) => {
+      const payload = event.payload || {};
 
-    return payload.language === subtitleLanguage;
-  });
+      return (
+        event.event_type === "subtitle" &&
+        payload.source_type === "subtitle_track" &&
+        Number(payload.track_record_id) ===
+          Number(selectedSubtitleTrack.id) &&
+        payload.track_id === selectedSubtitleTrack.track_id &&
+        Number(payload.version) ===
+          Number(selectedSubtitleTrack.version)
+      );
+    })
+  : localizedSubtitles.filter((event) => {
+      const payload = event.payload || {};
 
-  // Prefer uploaded subtitle tracks over older subtitle events.
-  // If multiple versions exist, use the highest version.
-  const uploadedTrackEvents = languageEvents.filter((event) => {
-    const payload = event.payload || {};
+      if (event.event_type !== "subtitle") {
+        return false;
+      }
 
-    return payload.source_type === "subtitle_track";
-  });
+      if (subtitleLanguage === "en") {
+        return (
+          (!payload.language || payload.language === "en") &&
+          payload.variant !== "localized"
+        );
+      }
 
-  const latestTrackVersion =
-    uploadedTrackEvents.length > 0
-      ? Math.max(
-          ...uploadedTrackEvents.map(
-            (event) => Number(event.payload?.version) || 1
-          )
-        )
-      : null;
+      return payload.language === subtitleLanguage;
+    });
 
-  const selectedSubtitleEvents =
-    uploadedTrackEvents.length > 0
-      ? uploadedTrackEvents.filter(
-          (event) =>
-            (Number(event.payload?.version) || 1) ===
-            latestTrackVersion
-        )
-      : localizedSubtitles.filter((event) => {
-          const payload = event.payload || {};
+// Find the subtitle active at the current playback position
+const activeSubtitle = selectedSubtitleEvents.find((event) => {
+  const payload = event.payload || {};
 
-          if (event.event_type !== "subtitle") {
-            return false;
-          }
+  const start = Number(
+    payload.start_seconds ?? event.ts_seconds
+  );
 
-          if (subtitleLanguage === "en") {
-            return (
-              (!payload.language || payload.language === "en") &&
-              payload.variant !== "localized"
-            );
-          }
+  const end = Number(
+    payload.end_seconds ?? start + 3
+  );
 
-          return payload.language === subtitleLanguage;
-        });
-
-  // Find the subtitle active at the current playback position
-  const activeSubtitle = selectedSubtitleEvents.find((event) => {
-    const payload = event.payload || {};
-
-    const start = Number(
-      payload.start_seconds ?? event.ts_seconds
-    );
-
-    const end = Number(
-      payload.end_seconds ?? start + 3
-    );
-
-    return (
-      Number.isFinite(start) &&
-      Number.isFinite(end) &&
-      currentPosition >= start &&
-      currentPosition <= (end > start ? end : start + 3)
-    );
-  });
+  return (
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    currentPosition >= start &&
+    currentPosition <= (end > start ? end : start + 3)
+  );
+});
 
   // Handle YouTube player ready
   const handleYouTubeReady = (event) => {

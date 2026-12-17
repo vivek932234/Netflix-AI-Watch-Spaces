@@ -21,6 +21,7 @@ from app.services.trivia_service import get_trivia_for_timestamp
 from app.services.subtitle_service import subtitle_service
 from app.services.gemini_service import gemini_service
 from app.models.subtitle_track import SubtitleTrack
+from app.models.watch_space import WatchSpace
 
 from pydantic import BaseModel, Field
 from app.core.dependencies import get_current_user
@@ -33,6 +34,22 @@ router = APIRouter(
     prefix="/titles",
     tags=["Timeline Events"]
 )
+
+def verify_title_host(
+    title_id: int,
+    current_user: User,
+    db: Session
+):
+    watch_space = db.query(WatchSpace).filter(
+        WatchSpace.title_id == title_id,
+        WatchSpace.host_user_id == current_user.id
+    ).first()
+
+    if not watch_space:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the Watch Space host can upload subtitles."
+        )
 
 class LocalizedSubtitleRequest(BaseModel):
     original_text: str = Field(min_length=1)
@@ -136,7 +153,8 @@ def get_title_trivia(
 async def upload_trailer_subtitles(
     title_id: int,
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     title = db.query(Title).filter(
         Title.id == title_id
@@ -144,6 +162,7 @@ async def upload_trailer_subtitles(
 
     if not title:
         raise HTTPException(404, "Movie not found")
+    verify_title_host(title_id, current_user, db)
 
     if not title.trailer_url:
         raise HTTPException(400, "This movie does not have a trailer URL.")
@@ -303,6 +322,7 @@ def upload_localized_subtitle(
 
     if not title:
         raise HTTPException(404, "Movie not found")
+    verify_title_host(title_id, current_user, db)
 
     try:
         payload = subtitle_localization_service.build_localized_payload(
@@ -356,6 +376,7 @@ async def upload_subtitle_track(
     track_id: str = Form(...),
     version: int = Form(1, ge=1),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     title = db.query(Title).filter(
         Title.id == title_id
@@ -363,6 +384,9 @@ async def upload_subtitle_track(
 
     if not title:
         raise HTTPException(404, "Movie not found")
+
+    verify_title_host(title_id, current_user, db)
+
 
     if not title.trailer_url:
         raise HTTPException(400, "This movie has no trailer URL.")
@@ -375,17 +399,41 @@ async def upload_subtitle_track(
             "Only SRT and VTT subtitle files are supported."
         )
 
-    if not track_id.strip():
-        raise HTTPException(400, "Track ID cannot be empty.")
+    track_id = track_id.strip()
+
+    if not track_id:
+        raise HTTPException(
+            400,
+            "Track ID cannot be empty."
+        )
+
+    if len(track_id) > 100:
+        raise HTTPException(
+            400,
+            "Track ID cannot exceed 100 characters."
+        )
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", track_id):
+        raise HTTPException(
+            400,
+            "Track ID can contain only letters, numbers, hyphens and underscores."
+        )
 
     content = await file.read(2 * 1024 * 1024 + 1)
 
+    if not content:
+      await file.close()
+      raise HTTPException(
+        400,
+        "Subtitle file cannot be empty."
+    )
+
     if len(content) > 2 * 1024 * 1024:
-        await file.close()
-        raise HTTPException(
-            413,
-            "Subtitle file must be smaller than 2 MB."
-        )
+      await file.close()
+      raise HTTPException(
+        413,
+        "Subtitle file must be smaller than 2 MB."
+    )
 
     try:
         subtitle_text = content.decode("utf-8-sig")

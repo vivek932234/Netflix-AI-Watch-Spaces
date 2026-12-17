@@ -32,6 +32,7 @@ function WatchRoomDetails() {
 
   // Subtitle states
   const [subtitleLanguage, setSubtitleLanguage] = useState("en");
+  const [selectedSubtitleTrackId, setSelectedSubtitleTrackId] = useState("");
   const [localizedSubtitles, setLocalizedSubtitles] = useState([]);
   const [availableSubtitleTracks, setAvailableSubtitleTracks] = useState([]);
 
@@ -61,51 +62,55 @@ function WatchRoomDetails() {
   }, [roomId]);
 
   // Fetch subtitle tracks and subtitle timeline events
-  const fetchLocalizedSubtitles = useCallback(async () => {
-    if (!room?.title_id) return;
+const fetchLocalizedSubtitles = useCallback(async () => {
+  if (!room?.title_id) return;
 
-    try {
-      // Fetch available subtitle tracks
-      const tracksResponse = await api.get(
-        `/titles/${room.title_id}/subtitle-tracks`
-      );
+  try {
+    // Fetch available subtitle tracks
+    const tracksResponse = await api.get(
+      `/titles/${room.title_id}/subtitle-tracks`
+    );
 
-      const activeTracks = (tracksResponse.data.tracks || []).filter(
-        (track) => track.is_active
-      );
+    const activeTracks = (tracksResponse.data.tracks || []).filter(
+      (track) => track.is_active
+    );
 
-      setAvailableSubtitleTracks(activeTracks);
+    setAvailableSubtitleTracks(activeTracks);
 
-      // Keep selected language if available
-      setSubtitleLanguage((currentLanguage) => {
-        const languageExists = activeTracks.some(
-          (track) => track.language === currentLanguage
-        );
+    // Preserve selected track if it is still active
+    const existingSelection = activeTracks.find(
+      (track) => String(track.id) === String(selectedSubtitleTrackId)
+    );
 
-        return languageExists
-          ? currentLanguage
-          : activeTracks[0]?.language || "en";
-      });
+    const selectedTrack = existingSelection || activeTracks[0] || null;
 
-      // Fetch subtitle timeline events
-      const response = await api.get(
-        `/titles/${room.title_id}/timeline`,
-        {
-          params: {
-            start_seconds: 0,
-          },
-        }
-      );
-
-      const subtitleEvents = response.data.filter(
-        (event) => event.event_type === "subtitle"
-      );
-
-      setLocalizedSubtitles(subtitleEvents);
-    } catch (err) {
-      console.error("Unable to load subtitle tracks:", err);
+    if (selectedTrack) {
+      setSelectedSubtitleTrackId(String(selectedTrack.id));
+      setSubtitleLanguage(selectedTrack.language);
+    } else {
+      setSelectedSubtitleTrackId("");
+      setSubtitleLanguage("en");
     }
-  }, [room?.title_id]);
+
+    // Fetch subtitle timeline events
+    const response = await api.get(
+      `/titles/${room.title_id}/timeline`,
+      {
+        params: {
+          start_seconds: 0,
+        },
+      }
+    );
+
+    const subtitleEvents = response.data.filter(
+      (event) => event.event_type === "subtitle"
+    );
+
+    setLocalizedSubtitles(subtitleEvents);
+  } catch (err) {
+    console.error("Unable to load subtitle tracks:", err);
+  }
+}, [room?.title_id, selectedSubtitleTrackId]);
 
   useEffect(() => {
     fetchLocalizedSubtitles();
@@ -682,34 +687,32 @@ function WatchRoomDetails() {
 
             {/* Dynamic Subtitle Language Dropdown */}
             <div className="subtitle-language-control">
-              <label htmlFor="subtitle-language">
-                Subtitle Language:
-              </label>
+  <label htmlFor="subtitle-language">
+    Subtitle Track:
+  </label>
 
-              <select
-                id="subtitle-language"
-                value={subtitleLanguage}
-                onChange={(e) =>
-                  setSubtitleLanguage(e.target.value)
-                }
-              >
-                {availableSubtitleTracks
-                  .filter(
-                    (track, index, tracks) =>
-                      tracks.findIndex(
-                        (item) => item.language === track.language
-                      ) === index
-                  )
-                  .map((track) => (
-                    <option
-                      key={track.language}
-                      value={track.language}
-                    >
-                      {track.language_name}
-                    </option>
-                  ))}
-              </select>
-            </div>
+  <select
+    id="subtitle-language"
+    value={selectedSubtitleTrackId}
+    onChange={(e) => {
+      const selectedTrack = availableSubtitleTracks.find(
+        (track) => String(track.id) === e.target.value
+      );
+
+      setSelectedSubtitleTrackId(e.target.value);
+
+      if (selectedTrack) {
+        setSubtitleLanguage(selectedTrack.language);
+      }
+    }}
+  >
+    {availableSubtitleTracks.map((track) => (
+      <option key={track.id} value={String(track.id)}>
+        {track.language_name} — {track.track_id} (v{track.version})
+      </option>
+    ))}
+  </select>
+</div>
 
             {room.poster_path && (
               <img
@@ -756,6 +759,9 @@ function WatchRoomDetails() {
               isHost={isHost}
               playbackCommand={playbackCommand}
               subtitleLanguage={subtitleLanguage}
+              selectedSubtitleTrack={availableSubtitleTracks.find(
+  (track) => String(track.id) === String(selectedSubtitleTrackId)
+) || null}
               localizedSubtitles={localizedSubtitles}
               currentPosition={currentPosition}
               onPlay={(position) =>
