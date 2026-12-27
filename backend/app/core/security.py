@@ -1,4 +1,6 @@
 import bcrypt
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from jose import jwt
 from app.core.config import settings
@@ -45,3 +47,11 @@ def create_access_token(data: dict) -> str:
     )
 
     return encoded_jwt
+
+
+def create_refresh_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()

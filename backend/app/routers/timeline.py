@@ -1,5 +1,7 @@
 
 import re
+import yaml
+from app.models.narrative_variation import NarrativeVariation, VariationOption
 
 from fastapi import (
     APIRouter,
@@ -29,6 +31,7 @@ from app.models.user import User
 from app.services.subtitle_localization_service import (
     subtitle_localization_service
 )
+from app.core.dependencies import require_role
 
 router = APIRouter(
     prefix="/titles",
@@ -59,6 +62,62 @@ class LocalizedSubtitleRequest(BaseModel):
     version: int = Field(default=1, ge=1)
     timestamp_seconds: int = Field(ge=0)
     trailer_id: str
+
+
+class VariationCreateRequest(BaseModel):
+    ts_seconds: int = Field(ge=0)
+    label: str = Field(min_length=1, max_length=255)
+    options: list[str] = Field(min_length=2, max_length=10)
+
+
+@router.post("/{title_id}/variations")
+def create_variation(
+    title_id: int,
+    request: VariationCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("admin")),
+):
+    title = db.query(Title).filter(Title.id == title_id).first()
+    if not title:
+        raise HTTPException(404, "Movie not found")
+
+    clean_options = []
+    seen = set()
+    for option_label in request.options:
+        clean_label = option_label.strip()
+        if not clean_label:
+            raise HTTPException(400, "Variation options cannot be empty")
+        key = clean_label.casefold()
+        if key in seen:
+            raise HTTPException(400, "Variation options must be unique")
+        seen.add(key)
+        clean_options.append(clean_label)
+
+    variation = NarrativeVariation(
+        title_id=title_id,
+        ts_seconds=request.ts_seconds,
+        label=request.label.strip(),
+        status="closed",
+    )
+    db.add(variation)
+    db.flush()
+    db.add_all([
+        VariationOption(
+            variation_id=variation.id,
+            label=option_label,
+            payload={"preauthored": True},
+        )
+        for option_label in clean_options
+    ])
+    db.commit()
+    db.refresh(variation)
+    return {
+        "variation_id": variation.id,
+        "title_id": title_id,
+        "ts_seconds": variation.ts_seconds,
+        "label": variation.label,
+    }
+
 
 @router.get(
     "/{title_id}/timeline",
@@ -624,4 +683,97 @@ def get_subtitle_tracks(
             }
             for track in tracks
         ]
+    }
+
+
+@router.post("/{title_id}/timeline/upload")
+async def upload_title_timeline(
+    title_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("admin")),
+):
+    title = db.query(Title).filter(Title.id == title_id).first()
+    if not title:
+        raise HTTPException(404, "Movie not found")
+
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".json", ".yaml", ".yml")):
+        raise HTTPException(400, "Timeline must be a JSON or YAML file")
+
+    content = await file.read(5 * 1024 * 1024 + 1)
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(413, "Timeline file must be smaller than 5 MB")
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "Timeline file must use UTF-8 encoding")
+
+    try:
+        document = (
+            yaml.safe_load(text)
+            if filename.endswith((".yaml", ".yml"))
+            else __import__("json").loads(text)
+        )
+    except Exception as error:
+        raise HTTPException(400, f"Malformed timeline: {error}")
+
+    events = document.get("events") if isinstance(document, dict) else None
+    if not isinstance(events, list):
+        raise HTTPException(400, "Timeline root must contain an 'events' array")
+
+    allowed_types = {
+        "scene",
+        "character",
+        "trivia",
+        "glossary",
+        "subtitle",
+        "variation_point",
+    }
+    created = []
+    seen_keys = set()
+    for index, item in enumerate(events):
+        if not isinstance(item, dict):
+            raise HTTPException(400, f"Event {index + 1} must be an object")
+        timestamp = item.get("ts")
+        event_type = item.get("type")
+        payload = item.get("payload")
+        if (
+            isinstance(timestamp, bool)
+            or not isinstance(timestamp, (int, float))
+            or timestamp < 0
+        ):
+            raise HTTPException(400, f"Event {index + 1} has an invalid ts")
+        if event_type not in allowed_types:
+            raise HTTPException(
+                400,
+                f"Event {index + 1} has unsupported type '{event_type}'",
+            )
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                400,
+                f"Event {index + 1} must contain an object payload",
+            )
+        key = (int(timestamp), event_type, __import__("json").dumps(payload, sort_keys=True))
+        if key in seen_keys:
+            raise HTTPException(
+                400,
+                f"Event {index + 1} duplicates another timeline event",
+            )
+        seen_keys.add(key)
+        created.append(
+            TimelineEvent(
+                title_id=title_id,
+                ts_seconds=int(timestamp),
+                event_type=event_type,
+                payload=payload,
+            )
+        )
+
+    db.add_all(created)
+    db.commit()
+    return {
+        "status": "success",
+        "title_id": title_id,
+        "events_created": len(created),
     }

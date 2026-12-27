@@ -6,6 +6,11 @@ import VideoPlayer from "../components/VideoPlayer";
 import ChatPanel from "../components/ChatPanel";
 import AIAssistant from "../components/AIAssistant";
 
+const getRoomDetails = async (roomId) => {
+  const response = await api.get(`/watch-spaces/${roomId}`);
+  return response.data;
+};
+
 function WatchRoomDetails() {
   const { roomId } = useParams();
   const navigate = useNavigate();
@@ -24,6 +29,7 @@ function WatchRoomDetails() {
   const [playbackCommand, setPlaybackCommand] = useState(null);
   const [chatMessages, setChatMessages] = useState([]);
   const [onlineParticipants, setOnlineParticipants] = useState([]);
+  const [typingUsers, setTypingUsers] = useState([]);
 
   // AI Timeline Trivia
   const [activeTrivia, setActiveTrivia] = useState(null);
@@ -35,21 +41,28 @@ function WatchRoomDetails() {
   const [selectedSubtitleTrackId, setSelectedSubtitleTrackId] = useState("");
   const [localizedSubtitles, setLocalizedSubtitles] = useState([]);
   const [availableSubtitleTracks, setAvailableSubtitleTracks] = useState([]);
+  const [variations, setVariations] = useState([]);
 
   const lastTriviaIdRef = useRef(null);
   const socketRef = useRef(null);
+  const previousPlaybackPositionRef = useRef(null);
+  const watchedSecondsRef = useRef(0);
+  const lastSavedWatchedSecondsRef = useRef(0);
+  const savingInteractionRef = useRef(false);
+  const titleId = room?.title_id;
+  const hasAccessToken = Boolean(localStorage.getItem("access_token"));
 
   // Fetch Watch Space details
   const fetchRoomDetails = useCallback(async () => {
     try {
-      const response = await api.get(`/watch-spaces/${roomId}`);
+      const data = await getRoomDetails(roomId);
 
-      console.log("Watch Room API Response:", response.data);
-      console.log("Trailer URL:", response.data.trailer_url);
-      console.log("Video Asset URL:", response.data.video_asset_url);
-      console.log("Title ID:", response.data.title_id);
+      console.log("Watch Room API Response:", data);
+      console.log("Trailer URL:", data.trailer_url);
+      console.log("Video Asset URL:", data.video_asset_url);
+      console.log("Title ID:", data.title_id);
 
-      setRoom(response.data);
+      setRoom(data);
       setError("");
     } catch (err) {
       setError(
@@ -61,103 +74,117 @@ function WatchRoomDetails() {
     }
   }, [roomId]);
 
-  // Fetch subtitle tracks and subtitle timeline events
-const fetchLocalizedSubtitles = useCallback(async () => {
-  if (!room?.title_id) return;
-
-  try {
-    // Fetch available subtitle tracks
-    const tracksResponse = await api.get(
-      `/titles/${room.title_id}/subtitle-tracks`
-    );
-
-    const activeTracks = (tracksResponse.data.tracks || []).filter(
-      (track) => track.is_active
-    );
-
-    setAvailableSubtitleTracks(activeTracks);
-
-    // Preserve selected track if it is still active
-    const existingSelection = activeTracks.find(
-      (track) => String(track.id) === String(selectedSubtitleTrackId)
-    );
-
-    const selectedTrack = existingSelection || activeTracks[0] || null;
-
-    if (selectedTrack) {
-      setSelectedSubtitleTrackId(String(selectedTrack.id));
-      setSubtitleLanguage(selectedTrack.language);
-    } else {
-      setSelectedSubtitleTrackId("");
-      setSubtitleLanguage("en");
-    }
-
-    // Fetch subtitle timeline events
-    const response = await api.get(
-      `/titles/${room.title_id}/timeline`,
-      {
-        params: {
-          start_seconds: 0,
-        },
+  useEffect(() => {
+    let active = true;
+    const loadRoom = async () => {
+      try {
+        const data = await getRoomDetails(roomId);
+        if (active) {
+          setRoom(data);
+          setError("");
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            err.response?.data?.detail || "Unable to load Watch Space."
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-    );
+    };
+    const loadCurrentUser = async () => {
+      try {
+        const response = await api.get("/auth/me");
+        if (active) setCurrentUser(response.data);
+      } catch (err) {
+        if (active) console.error("Unable to fetch current user:", err);
+      }
+    };
+    const loadChatMessages = async () => {
+      try {
+        const response = await api.get(`/watch-spaces/${roomId}/messages`);
+        if (active) setChatMessages(response.data);
+      } catch (err) {
+        if (active) console.error("Unable to load chat history:", err);
+      }
+    };
 
-    const subtitleEvents = response.data.filter(
-      (event) => event.event_type === "subtitle"
-    );
-
-    setLocalizedSubtitles(subtitleEvents);
-  } catch (err) {
-    console.error("Unable to load subtitle tracks:", err);
-  }
-}, [room?.title_id, selectedSubtitleTrackId]);
+    loadRoom();
+    loadCurrentUser();
+    loadChatMessages();
+    return () => {
+      active = false;
+    };
+  }, [roomId]);
 
   useEffect(() => {
-    fetchLocalizedSubtitles();
-  }, [fetchLocalizedSubtitles]);
+    if (!titleId) return;
+    let active = true;
+    const loadSubtitles = async () => {
+      try {
+        const tracksResponse = await api.get(
+          `/titles/${titleId}/subtitle-tracks`
+        );
+        if (!active) return;
 
-  // Fetch logged-in user
-  const fetchCurrentUser = async () => {
-    try {
-      const response = await api.get("/auth/me");
-      setCurrentUser(response.data);
-    } catch (err) {
-      console.error("Unable to fetch current user:", err);
-    }
-  };
+        const activeTracks = (tracksResponse.data.tracks || []).filter(
+          (track) => track.is_active
+        );
+        setAvailableSubtitleTracks(activeTracks);
 
-  // Fetch previous chat messages
-  const fetchChatMessages = async () => {
-    try {
-      const response = await api.get(
-        `/watch-spaces/${roomId}/messages`
-      );
+        const existingSelection = activeTracks.find(
+          (track) => String(track.id) === String(selectedSubtitleTrackId)
+        );
+        const selectedTrack = existingSelection || activeTracks[0] || null;
 
-      setChatMessages(response.data);
-    } catch (err) {
-      console.error("Unable to load chat history:", err);
-    }
-  };
+        if (selectedTrack) {
+          setSelectedSubtitleTrackId(String(selectedTrack.id));
+          setSubtitleLanguage(selectedTrack.language);
+        } else {
+          setSelectedSubtitleTrackId("");
+          setSubtitleLanguage("en");
+        }
 
-  // Load room and user details
+        const response = await api.get(
+          `/titles/${titleId}/timeline`,
+          { params: { start_seconds: 0 } }
+        );
+        if (active) {
+          setLocalizedSubtitles(
+            response.data.filter((event) => event.event_type === "subtitle")
+          );
+        }
+      } catch (err) {
+        if (active) console.error("Unable to load subtitle tracks:", err);
+      }
+    };
+
+    loadSubtitles();
+    return () => {
+      active = false;
+    };
+  }, [titleId, selectedSubtitleTrackId]);
+
   useEffect(() => {
-    fetchRoomDetails();
-    fetchCurrentUser();
-    fetchChatMessages();
-  }, [fetchRoomDetails]);
+    if (!room?.id) return;
+    api.get(`/watch-spaces/${room.id}/variations`)
+      .then((response) => setVariations(response.data.variations || []))
+      .catch((err) => console.error("Unable to load variations:", err));
+  }, [room?.id]);
 
   // Connect to Watch Space WebSocket with automatic reconnection
   useEffect(() => {
     if (!room || room.status === "ended") {
-      setWsStatus("Room is not active");
-      setOnlineParticipants([]);
       return;
     }
 
     const token = localStorage.getItem("access_token");
 
     if (!token) {
-      setWsStatus("Authentication token not found");
       return;
     }
 
@@ -175,8 +202,10 @@ const fetchLocalizedSubtitles = useCallback(async () => {
           : "Reconnecting..."
       );
 
+      const websocketBaseUrl =
+        import.meta.env.VITE_WS_BASE_URL || "ws://127.0.0.1:8000";
       socket = new WebSocket(
-        `ws://127.0.0.1:8000/ws/watch-spaces/${roomId}?token=${encodeURIComponent(token)}`
+        `${websocketBaseUrl}/ws/watch-spaces/${roomId}?token=${encodeURIComponent(token)}`
       );
 
       socketRef.current = socket;
@@ -200,6 +229,14 @@ const fetchLocalizedSubtitles = useCallback(async () => {
         if (data.type === "connection") {
           setWsStatus("Connected to Watch Space");
           setOnlineParticipants(data.online_participants || []);
+          if (data.playback_state) {
+            setPlaybackCommand({
+              type: "initial_sync",
+              position: Number(data.playback_state.position) || 0,
+              status: data.playback_state.status,
+              receivedAt: Date.now(),
+            });
+          }
 
           if (typeof data.trivia_enabled === "boolean") {
             setTriviaEnabled(data.trivia_enabled);
@@ -241,9 +278,48 @@ const fetchLocalizedSubtitles = useCallback(async () => {
           });
         }
 
+        if (data.type === "typing") {
+          setTypingUsers((previous) => {
+            const name = data.username || `User ${data.user_id}`;
+            if (data.is_typing) {
+              return previous.includes(name)
+                ? previous
+                : [...previous, name];
+            }
+            return previous.filter((item) => item !== name);
+          });
+        }
+
+        if (data.type === "reaction") {
+          setChatMessages((previous) => [
+            ...previous,
+            {
+              id: `reaction-${Date.now()}-${data.user_id}`,
+              user_id: data.user_id,
+              username: data.username,
+              message: data.emoji,
+              created_at: new Date().toISOString(),
+            },
+          ]);
+        }
+
+        if (data.type === "variation_applied") {
+          setVariations((previous) =>
+            previous.map((variation) =>
+              Number(variation.id) === Number(data.variation_id)
+                ? {
+                    ...variation,
+                    status: "closed",
+                    winning_option_id: data.winning_option_id,
+                  }
+                : variation
+            )
+          );
+        }
+
         // Receive playback commands from other participants
         if (
-          ["play", "pause", "seek", "sync"].includes(data.type) &&
+          ["play", "pause", "seek", "sync", "sync_correction", "buffering"].includes(data.type) &&
           Number(data.user_id) !== Number(currentUser?.id)
         ) {
           setPlaybackCommand({
@@ -323,7 +399,7 @@ const fetchLocalizedSubtitles = useCallback(async () => {
   const sendPlaybackEvent = (type, position) => {
     const socket = socketRef.current;
 
-    if (!isHost || room?.status !== "live") {
+    if ((!isHost && type !== "position") || room?.status !== "live") {
       return;
     }
 
@@ -342,22 +418,70 @@ const fetchLocalizedSubtitles = useCallback(async () => {
     console.log("Playback event sent:", type, position);
   };
 
+  const handlePlayerPosition = (position) => {
+    setCurrentPosition(position);
+
+    const previousPosition = previousPlaybackPositionRef.current;
+    if (
+      previousPosition !== null &&
+      position >= previousPosition &&
+      position - previousPosition <= 2
+    ) {
+      watchedSecondsRef.current += position - previousPosition;
+    }
+    previousPlaybackPositionRef.current = position;
+
+    const newlyWatchedSeconds =
+      Math.floor(watchedSecondsRef.current) -
+      lastSavedWatchedSecondsRef.current;
+    if (
+      newlyWatchedSeconds >= 30 &&
+      room?.title_id &&
+      !savingInteractionRef.current
+    ) {
+      savingInteractionRef.current = true;
+      const watchedSeconds = Math.floor(watchedSecondsRef.current);
+      api.post("/recommendations/interactions", {
+        title_id: room.title_id,
+        watched_seconds: watchedSeconds,
+        completed:
+          room.title_duration_seconds > 0 &&
+          watchedSeconds >= room.title_duration_seconds * 0.9,
+        co_watch_user_ids: onlineParticipants
+          .map((participant) => Number(participant.user_id))
+          .filter((userId) => userId !== Number(currentUser?.id)),
+      })
+        .then(() => {
+          lastSavedWatchedSecondsRef.current = watchedSeconds;
+        })
+        .catch((interactionError) => {
+          console.error("Unable to record watch activity:", interactionError);
+        })
+        .finally(() => {
+          savingInteractionRef.current = false;
+        });
+    }
+
+    sendPlaybackEvent("position", position);
+    checkTrivia(position);
+  };
+
   // Fetch trivia based on current playback position
   const checkTrivia = useCallback(
     async (position) => {
-      if (!triviaEnabled || !room?.title_id) {
+      if (!triviaEnabled || !titleId) {
         return;
       }
 
       console.log("TRIVIA CHECK:", {
         position,
-        titleId: room.title_id,
+        titleId,
         triviaEnabled,
       });
 
       try {
         const response = await api.get(
-          `/titles/${room.title_id}/trivia`,
+          `/titles/${titleId}/trivia`,
           {
             params: {
               current_seconds: Math.floor(position),
@@ -403,7 +527,7 @@ const fetchLocalizedSubtitles = useCallback(async () => {
         );
       }
     },
-    [room?.title_id, triviaEnabled]
+    [titleId, triviaEnabled]
   );
 
   // Check trivia whenever synchronized playback position changes
@@ -419,14 +543,6 @@ const fetchLocalizedSubtitles = useCallback(async () => {
     }
   }, [playbackCommand, checkTrivia]);
 
-  // Hide the current card when trivia is disabled
-  useEffect(() => {
-    if (!triviaEnabled) {
-      setActiveTrivia(null);
-      lastTriviaIdRef.current = null;
-    }
-  }, [triviaEnabled]);
-
   // Send chat message through existing WebSocket
   const sendChatMessage = (message) => {
     const socket = socketRef.current;
@@ -440,6 +556,28 @@ const fetchLocalizedSubtitles = useCallback(async () => {
       JSON.stringify({
         type: "chat",
         message,
+      })
+    );
+  };
+
+  const sendTyping = (isTyping) => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(
+      JSON.stringify({
+        type: "typing",
+        is_typing: isTyping,
+      })
+    );
+  };
+
+  const sendReaction = (emoji) => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(
+      JSON.stringify({
+        type: "reaction",
+        emoji,
       })
     );
   };
@@ -502,6 +640,21 @@ const fetchLocalizedSubtitles = useCallback(async () => {
     }
   };
 
+  const leaveRoom = async () => {
+    setError("");
+    setActionLoading(true);
+    try {
+      await api.post(`/watch-spaces/${roomId}/leave`);
+      navigate("/watch-rooms");
+    } catch (err) {
+      setError(
+        err.response?.data?.detail || "Unable to leave this Watch Space."
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   // Copy invite code
   const copyInviteCode = async () => {
     try {
@@ -536,6 +689,14 @@ const fetchLocalizedSubtitles = useCallback(async () => {
   }
 
   if (!room) return null;
+  const displayedWsStatus = room.status === "ended"
+    ? "Room is not active"
+    : !hasAccessToken
+      ? "Authentication token not found"
+      : wsStatus;
+  const displayedParticipants = room.status === "ended"
+    ? []
+    : onlineParticipants;
 
   return (
     <div className="watch-room-details">
@@ -555,20 +716,20 @@ const fetchLocalizedSubtitles = useCallback(async () => {
 
         {/* WebSocket Status */}
         <div className="websocket-status">
-          <strong>Real-time connection:</strong> {wsStatus}
+          <strong>Real-time connection:</strong> {displayedWsStatus}
         </div>
 
         {/* Online Participants */}
         <div className="online-participants">
           <h3>
-            Online Participants ({onlineParticipants.length})
+            Online Participants ({displayedParticipants.length})
           </h3>
 
-          {onlineParticipants.length === 0 ? (
+          {displayedParticipants.length === 0 ? (
             <p>No participants online.</p>
           ) : (
             <div className="online-participants-list">
-              {onlineParticipants.map((participant) => (
+              {displayedParticipants.map((participant) => (
                 <div
                   key={participant.user_id}
                   className="online-participant"
@@ -639,6 +800,15 @@ const fetchLocalizedSubtitles = useCallback(async () => {
             Copy Code
           </button>
         </div>
+        {!isHost && room.status !== "ended" && (
+          <button
+            className="end-room-btn"
+            onClick={leaveRoom}
+            disabled={actionLoading}
+          >
+            {actionLoading ? "Leaving..." : "Leave Watch Space"}
+          </button>
+        )}
 
         {/* Refresh Participants */}
         <div className="room-refresh-section">
@@ -774,13 +944,7 @@ const fetchLocalizedSubtitles = useCallback(async () => {
                 sendPlaybackEvent("seek", position)
               }
               onPosition={(position) => {
-                setCurrentPosition(position);
-
-                if (isHost) {
-                  sendPlaybackEvent("position", position);
-                }
-
-                checkTrivia(position);
+                handlePlayerPosition(position);
               }}
             />
 
@@ -802,13 +966,92 @@ const fetchLocalizedSubtitles = useCallback(async () => {
         <ChatPanel
           messages={chatMessages}
           onSendMessage={sendChatMessage}
+          onTyping={sendTyping}
+          onReaction={sendReaction}
+          typingUsers={typingUsers}
           currentUser={currentUser}
+          onlineCount={
+            wsStatus === "Connected to Watch Space"
+              ? onlineParticipants.length
+              : null
+          }
         />
 
         <AIAssistant
           roomId={roomId}
           currentPosition={currentPosition}
         />
+
+        {variations.length > 0 && (
+          <section className="variation-section">
+            <h2>Narrative Variations</h2>
+            {variations.map((variation) => (
+              <div key={variation.id} className="variation-card">
+                <strong>{variation.label}</strong>
+                <small>Timestamp: {variation.ts_seconds}s</small>
+                {variation.status === "open" && (
+                  <div className="variation-options">
+                    {variation.options.map((option) => (
+                      <button
+                        key={option.id}
+                        onClick={async () => {
+                          try {
+                            await api.post(
+                              `/watch-spaces/${roomId}/variations/${variation.id}/vote`,
+                              null,
+                              { params: { option_id: option.id } }
+                            );
+                          } catch (err) {
+                            setError(
+                              err.response?.data?.detail ||
+                              "Unable to record vote."
+                            );
+                          }
+                        }}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {isHost && variation.status !== "open" && (
+                  <button
+                    onClick={async () => {
+                      try {
+                        await api.post(
+                          `/watch-spaces/${roomId}/variations/${variation.id}/open`,
+                          null,
+                          { params: { duration_seconds: 30 } }
+                        );
+                      } catch (err) {
+                        setError(
+                          err.response?.data?.detail ||
+                          "Unable to open vote."
+                        );
+                      }
+                    }}
+                  >
+                    Open 30s Vote
+                  </button>
+                )}
+                {isHost && variation.status === "open" && (
+                  <button
+                    onClick={() =>
+                      api.post(
+                        `/watch-spaces/${roomId}/variations/${variation.id}/close`
+                      )
+                    }
+                  >
+                    Close and Apply
+                  </button>
+                )}
+                {variation.winning_option_id && (
+                  <p>Applied option #{variation.winning_option_id}</p>
+                )}
+              </div>
+            ))}
+          </section>
+        )}
 
         {/* Room Settings */}
         <div className="room-features">

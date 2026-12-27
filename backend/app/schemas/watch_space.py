@@ -1,5 +1,5 @@
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional
 
 
@@ -10,6 +10,11 @@ class WatchSpaceCreate(BaseModel):
     is_private: bool = True
     ai_verbosity: str = "normal"
     voting_enabled: bool = True
+
+
+class WatchSpaceFromTMDBCreate(WatchSpaceCreate):
+    tmdb_id: int = Field(..., gt=0)
+
 
 class WatchSpaceResponse(BaseModel):
     id: int
@@ -25,8 +30,7 @@ class WatchSpaceResponse(BaseModel):
     ai_verbosity: str
     voting_enabled: bool
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class WatchSpaceJoin(BaseModel):

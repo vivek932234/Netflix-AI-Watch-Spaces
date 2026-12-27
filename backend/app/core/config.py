@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     # Gemini AI configuration
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-2.5-flash"
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    ADMIN_EMAIL: str = ""
 
     # OpenSubtitles API configuration
     OPENSUBTITLES_API_KEY: str = ""

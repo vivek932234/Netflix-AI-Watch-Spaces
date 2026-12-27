@@ -1,11 +1,26 @@
-1
-00:00:05,000 --> 00:00:08,000
-My mama always said life was like a box of chocolates.
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
 
-2
-00:00:15,000 --> 00:00:18,000
-Forrest Gump is a story about an extraordinary life.
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+venv/
+.venv/
+.pytest_cache/
+.mypy_cache/
 
-3
-00:00:25,000 --> 00:00:28,000
-Sometimes the simplest words carry the deepest meaning.
+# Node
+node_modules/
+dist/
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local sample subtitle
+forrest_gump_trailer.srt

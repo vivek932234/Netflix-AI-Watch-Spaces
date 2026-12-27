@@ -74,6 +74,19 @@ class ConnectionManager:
 
         return list(participants.values())
 
+    async def remove_user(self, room_id: int, user_id: int):
+        removed = []
+        for connection in list(self.active_connections.get(room_id, [])):
+            if connection["user_id"] == user_id:
+                removed.append(connection["websocket"])
+        for websocket in removed:
+            try:
+                await websocket.close(code=1008)
+            except Exception:
+                pass
+            self.disconnect(websocket, room_id)
+        return len(removed)
+
     async def broadcast(self, message: dict, room_id: int):
         if room_id not in self.active_connections:
             return
@@ -101,7 +114,10 @@ class ConnectionManager:
                 "updated_by": None
             }
 
-        return self.playback_states[room_id]
+        state = self.playback_states[room_id].copy()
+        if state["status"] == "playing":
+            state["position"] += max(0.0, time.time() - state["updated_at"])
+        return state
 
     # Update the playback state of a room
     def update_playback_state(

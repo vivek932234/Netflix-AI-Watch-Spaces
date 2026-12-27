@@ -1,7 +1,8 @@
 
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
-import { AuthProvider, useAuth } from "./context/AuthContext";
+import { AuthProvider } from "./context/AuthContext";
+import { useAuth } from "./context/authContextValue";
 
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -11,6 +12,8 @@ import WatchRooms from "./pages/WatchRooms";
 import WatchRoomDetails from "./pages/WatchRoomDetails";
 import MovieDiscovery from "./pages/MovieDiscovery";
 import ProtectedRoute from "./components/ProtectedRoute";
+import AdminTimeline from "./pages/AdminTimeline";
+import TitleDetails from "./pages/TitleDetails";
 
 const AppRoutes = () => {
   const { user, loading } = useAuth();
@@ -64,6 +67,22 @@ const AppRoutes = () => {
     </ProtectedRoute>
   }
 />
+      <Route
+        path="/admin/timeline"
+        element={
+          <ProtectedRoute roles={["admin"]}>
+            <AdminTimeline />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/titles/:titleId"
+        element={
+          <ProtectedRoute>
+            <TitleDetails />
+          </ProtectedRoute>
+        }
+      />
     </Routes>
   );
 };

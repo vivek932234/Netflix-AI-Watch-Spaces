@@ -1,7 +1,8 @@
 
 import axios from "axios";
 
-const API_BASE_URL = "http://127.0.0.1:8000";
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -19,6 +20,39 @@ api.interceptors.request.use((config) => {
 
   return config;
 });
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const status = error.response?.status;
+    const refreshToken = localStorage.getItem("refresh_token");
+
+    if (
+      status !== 401 ||
+      !refreshToken ||
+      error.config?.url?.startsWith("/auth/")
+    ) {
+      return Promise.reject(error);
+    }
+
+    try {
+      const response = await axios.post(
+        `${API_BASE_URL}/auth/refresh`,
+        { refresh_token: refreshToken }
+      );
+      localStorage.setItem("access_token", response.data.access_token);
+      localStorage.setItem("refresh_token", response.data.refresh_token);
+
+      error.config.headers.Authorization =
+        `Bearer ${response.data.access_token}`;
+      return api(error.config);
+    } catch (refreshError) {
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("refresh_token");
+      return Promise.reject(refreshError);
+    }
+  }
+);
 
 // TMDB Movie APIs
 export const getPopularMovies = (page = 1) =>

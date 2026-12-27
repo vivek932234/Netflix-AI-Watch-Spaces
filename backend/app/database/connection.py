@@ -7,7 +7,7 @@ from app.core.config import settings
 # Create database engine
 engine = create_engine(
     settings.DATABASE_URL,
-    echo=True
+    echo=False
 )
 
 # Create database sessions

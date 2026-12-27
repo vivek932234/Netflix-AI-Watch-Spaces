@@ -1,16 +1,29 @@
 
-from fastapi import APIRouter, HTTPException, Query
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from app.core.dependencies import get_current_user
 from app.services.tmdb_service import tmdb_service
 
-router = APIRouter(prefix="/tmdb", tags=["TMDB"])
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/tmdb",
+    tags=["TMDB"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("/movies/popular")
 async def popular_movies(page: int = Query(1, ge=1)):
     try:
         return await tmdb_service.get_popular_movies(page)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=str(e))
+    except Exception:
+        logger.exception("TMDB popular-movies request failed")
+        raise HTTPException(
+            status_code=502,
+            detail="Movie catalog service is unavailable",
+        )
 
 
 @router.get("/movies/search")
@@ -21,13 +34,11 @@ async def search_movies(
     try:
         return await tmdb_service.search_movies(query, page)
 
-    except Exception as e:
-        print("TMDB SEARCH ERROR:", repr(e))
-        print("ERROR TYPE:", type(e).__name__)
-
+    except Exception:
+        logger.exception("TMDB movie-search request failed")
         raise HTTPException(
             status_code=502,
-            detail=f"{type(e).__name__}: {repr(e)}"
+            detail="Movie catalog service is unavailable",
         )
 
     
@@ -35,8 +46,12 @@ async def search_movies(
 async def get_genres():
     try:
         return await tmdb_service.get_genres()
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=str(e))
+    except Exception:
+        logger.exception("TMDB genre request failed")
+        raise HTTPException(
+            status_code=502,
+            detail="Movie catalog service is unavailable",
+        )
 
 
 @router.get("/movies/discover")
@@ -47,17 +62,11 @@ async def discover_movies(
     try:
         return await tmdb_service.discover_movies(genre_id, page)
 
-    except Exception as e:
-        print("TMDB DISCOVER ERROR:", repr(e))
-        print("ERROR TYPE:", type(e).__name__)
-
-        if hasattr(e, "response"):
-            print("STATUS CODE:", e.response.status_code)
-            print("RESPONSE BODY:", e.response.text)
-
+    except Exception:
+        logger.exception("TMDB movie-discovery request failed")
         raise HTTPException(
             status_code=502,
-            detail=f"{type(e).__name__}: {repr(e)}"
+            detail="Movie catalog service is unavailable",
         )
 
 @router.get("/people/search")
@@ -68,17 +77,11 @@ async def search_people(
     try:
         return await tmdb_service.search_people(query, page)
 
-    except Exception as e:
-        print("TMDB PEOPLE SEARCH ERROR:", repr(e))
-        print("ERROR TYPE:", type(e).__name__)
-
-        if hasattr(e, "response"):
-            print("STATUS CODE:", e.response.status_code)
-            print("RESPONSE BODY:", e.response.text)
-
+    except Exception:
+        logger.exception("TMDB people-search request failed")
         raise HTTPException(
             status_code=502,
-            detail=f"{type(e).__name__}: {repr(e)}"
+            detail="Movie catalog service is unavailable",
         )
 
 
@@ -86,8 +89,12 @@ async def search_people(
 async def person_movies(person_id: int):
     try:
         return await tmdb_service.get_person_movies(person_id)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=str(e))
+    except Exception:
+        logger.exception("TMDB person-movies request failed")
+        raise HTTPException(
+            status_code=502,
+            detail="Movie catalog service is unavailable",
+        )
 
 
 @router.get("/movies/{movie_id}")
@@ -121,10 +128,9 @@ async def movie_details(movie_id: int):
 
         return data
 
-    except Exception as e:
-        print("TMDB MOVIE DETAILS ERROR:", repr(e))
-
+    except Exception:
+        logger.exception("TMDB movie-details request failed")
         raise HTTPException(
             status_code=502,
-            detail=f"{type(e).__name__}: {repr(e)}"
+            detail="Movie catalog service is unavailable",
         )

@@ -27,10 +27,12 @@ class WatchSpace(Base):
     host_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
 
     status = Column(String(20), default="scheduled", nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
 
     max_participants = Column(Integer, default=25, nullable=False)
 
     is_private = Column(Boolean, default=True, nullable=False)
+    is_locked = Column(Boolean, default=False, nullable=False)
 
     ai_verbosity = Column(String(20), default="normal")
 

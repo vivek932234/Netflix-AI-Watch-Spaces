@@ -20,6 +20,7 @@ function VideoPlayer({
 
   const isApplyingRemoteCommand = useRef(false);
   const remoteCommandTimeout = useRef(null);
+  const playbackRateTimeout = useRef(null);
 
   const lastObservedTime = useRef(null);
   const lastObservedAt = useRef(null);
@@ -122,10 +123,57 @@ const activeSubtitle = selectedSubtitleEvents.find((event) => {
       Number.isFinite(position) &&
       position >= 0;
 
+    const applyDriftCorrection = (playerPosition, seek, setRate) => {
+      if (!validPosition) return;
+
+      const driftSeconds = position - playerPosition;
+      if (Math.abs(driftSeconds) > 1.5) {
+        seek(position);
+        return;
+      }
+
+      if (Math.abs(driftSeconds) > 0.1 && status === "playing") {
+        setRate(driftSeconds > 0 ? 1.05 : 0.95);
+        if (playbackRateTimeout.current) {
+          clearTimeout(playbackRateTimeout.current);
+        }
+        playbackRateTimeout.current = setTimeout(() => {
+          setRate(1);
+          playbackRateTimeout.current = null;
+        }, 1000);
+      } else if (playbackRateTimeout.current) {
+        clearTimeout(playbackRateTimeout.current);
+        playbackRateTimeout.current = null;
+        setRate(1);
+      }
+    };
+
     if (isYouTube && youtubePlayerRef.current) {
       const player = youtubePlayerRef.current;
 
-      if (type === "sync") {
+      if (type === "sync_correction") {
+        const playerPosition = player.getCurrentTime();
+        if (validPosition && Math.abs(playerPosition - position) > 0.5) {
+          player.seekTo(position, true);
+        }
+        if (status === "playing") {
+          player.playVideo();
+        } else if (status === "paused" || status === "buffering") {
+          player.pauseVideo();
+        }
+      } else if (type === "initial_sync") {
+        const playerPosition = player.getCurrentTime();
+        if (validPosition && Math.abs(playerPosition - position) > 0.25) {
+          player.seekTo(position, true);
+        }
+        if (status === "playing") {
+          player.playVideo();
+        } else {
+          player.pauseVideo();
+        }
+      } else if (type === "buffering") {
+        player.pauseVideo();
+      } else if (type === "sync") {
         const playerPosition = player.getCurrentTime();
 
         if (
@@ -161,7 +209,43 @@ const activeSubtitle = selectedSubtitleEvents.find((event) => {
     } else if (videoRef.current) {
       const video = videoRef.current;
 
-      if (type === "sync") {
+      if (type === "sync_correction") {
+        applyDriftCorrection(
+          video.currentTime,
+          (target) => {
+            video.currentTime = target;
+          },
+          (rate) => {
+            video.playbackRate = rate;
+          }
+        );
+        if (status === "playing" && video.paused) {
+          video.play().catch((error) => {
+            console.error("Unable to resume synchronized video:", error);
+          });
+        } else if (
+          (status === "paused" || status === "buffering") &&
+          !video.paused
+        ) {
+          video.pause();
+        }
+      } else if (type === "initial_sync") {
+        if (
+          validPosition &&
+          Math.abs(video.currentTime - position) > 0.25
+        ) {
+          video.currentTime = position;
+        }
+        if (status === "playing" && video.paused) {
+          video.play().catch((error) => {
+            console.error("Unable to resume synchronized video:", error);
+          });
+        } else if (status !== "playing" && !video.paused) {
+          video.pause();
+        }
+      } else if (type === "buffering") {
+        video.pause();
+      } else if (type === "sync") {
         if (
           validPosition &&
           Math.abs(video.currentTime - position) > 1.5
@@ -208,6 +292,9 @@ const activeSubtitle = selectedSubtitleEvents.find((event) => {
     return () => {
       if (remoteCommandTimeout.current) {
         clearTimeout(remoteCommandTimeout.current);
+      }
+      if (playbackRateTimeout.current) {
+        clearTimeout(playbackRateTimeout.current);
       }
     };
   }, []);

@@ -34,7 +34,8 @@ async def answer_movie_question(
             "timestamp_seconds": event.ts_seconds,
             "event_type": event.event_type,
             "information": payload.get("text", ""),
-            "source_excerpt": payload.get("source_excerpt", "")
+            "source_excerpt": payload.get("source_excerpt", ""),
+            "metadata": payload,
         })
 
     prompt = f"""
@@ -105,6 +106,7 @@ If there is insufficient information, return an empty source_event_ids array.
             item["timestamp_seconds"],
             item["source_excerpt"].strip().casefold()
             or item["information"].strip().casefold()
+            or json.dumps(item["metadata"], sort_keys=True).casefold()
         )
 
         existing = unique_sources.get(key)

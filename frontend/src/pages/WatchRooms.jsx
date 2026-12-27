@@ -1,5 +1,5 @@
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import api from "../services/api";
 
@@ -10,13 +10,29 @@ function WatchRooms() {
 
 const incomingTitleId = location.state?.selectedTitleId;
 const incomingMovieName = location.state?.selectedMovieName;
+const incomingTmdbId = location.state?.selectedTmdbId;
 
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [roomName, setRoomName] = useState("");
+  const [showCreateForm, setShowCreateForm] = useState(
+    () => Boolean(location.state?.openCreateForm)
+  );
+  const [roomName, setRoomName] = useState(
+    () => location.state?.selectedMovieName
+      ? `${location.state.selectedMovieName} Watch Party`
+      : ""
+  );
   const [maxParticipants, setMaxParticipants] = useState(5);
-  const [selectedTitleId, setSelectedTitleId] = useState("");
+  const [selectedTitleId, setSelectedTitleId] = useState(() =>
+    incomingTmdbId
+      ? `tmdb:${incomingTmdbId}`
+      : String(incomingTitleId || "")
+  );
+  const [tmdbSelection, setTmdbSelection] = useState(() =>
+    incomingTmdbId
+      ? { id: incomingTmdbId, name: incomingMovieName }
+      : null
+  );
   const [titles, setTitles] = useState([]);
-  const [titlesLoading, setTitlesLoading] = useState(false);
+  const [titlesLoading, setTitlesLoading] = useState(true);
 
   const [inviteCode, setInviteCode] = useState("");
   const [loading, setLoading] = useState(false);
@@ -24,26 +40,9 @@ const incomingMovieName = location.state?.selectedMovieName;
   const [success, setSuccess] = useState("");
 
   const [myRooms, setMyRooms] = useState([]);
-  const [roomsLoading, setRoomsLoading] = useState(false);
+  const [roomsLoading, setRoomsLoading] = useState(true);
 
-  const fetchTitles = async () => {
-    setTitlesLoading(true);
-
-    try {
-      const response = await api.get("/titles/");
-      setTitles(response.data);
-    } catch (err) {
-      setError(
-        err.response?.data?.detail || "Unable to load movies."
-      );
-    } finally {
-      setTitlesLoading(false);
-    }
-  };
-
-  const fetchMyRooms = async () => {
-    setRoomsLoading(true);
-
+  const fetchMyRooms = useCallback(async () => {
     try {
       const response = await api.get("/watch-spaces/my-rooms");
       setMyRooms(response.data.rooms);
@@ -54,28 +53,50 @@ const incomingMovieName = location.state?.selectedMovieName;
     } finally {
       setRoomsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-  fetchTitles();
-  fetchMyRooms();
+    let active = true;
+    api.get("/titles/")
+      .then((response) => {
+        if (active) setTitles(response.data);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err.response?.data?.detail || "Unable to load movies."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setTitlesLoading(false);
+      });
 
-  if (location.state?.openCreateForm) {
-    setShowCreateForm(true);
-    setSelectedTitleId(
-      String(location.state.selectedTitleId || "")
-    );
+    api.get("/watch-spaces/my-rooms")
+      .then((response) => {
+        if (active) setMyRooms(response.data.rooms || []);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err.response?.data?.detail || "Unable to load your Watch Rooms."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setRoomsLoading(false);
+      });
 
-    if (location.state.selectedMovieName) {
-      setRoomName(`${location.state.selectedMovieName} Watch Party`);
+    if (location.state?.openCreateForm) {
+      navigate(location.pathname, {
+        replace: true,
+        state: null,
+      });
     }
-
-    navigate(location.pathname, {
-      replace: true,
-      state: null,
-    });
-  }
-}, []);
+    return () => {
+      active = false;
+    };
+  }, [location.pathname, location.state?.openCreateForm, navigate]);
 
   const createRoom = async (e) => {
     e.preventDefault();
@@ -84,14 +105,22 @@ const incomingMovieName = location.state?.selectedMovieName;
     setLoading(true);
 
     try {
-      const response = await api.post("/watch-spaces/", {
+      const roomPayload = {
         room_name: roomName,
-        title_id: Number(selectedTitleId),
         max_participants: Number(maxParticipants),
         is_private: true,
         ai_verbosity: "normal",
         voting_enabled: true,
-      });
+      };
+      const response = selectedTitleId.startsWith("tmdb:")
+        ? await api.post("/watch-spaces/from-tmdb", {
+            ...roomPayload,
+            tmdb_id: Number(selectedTitleId.slice("tmdb:".length)),
+          })
+        : await api.post("/watch-spaces/", {
+            ...roomPayload,
+            title_id: Number(selectedTitleId),
+          });
 
       setSuccess(
         `Room created! Invite code: ${response.data.invite_code}`
@@ -100,6 +129,7 @@ const incomingMovieName = location.state?.selectedMovieName;
       setRoomName("");
       setMaxParticipants(5);
       setSelectedTitleId("");
+      setTmdbSelection(null);
       setShowCreateForm(false);
 
       await fetchMyRooms();
@@ -191,6 +221,11 @@ const incomingMovieName = location.state?.selectedMovieName;
             <option value="">
               {titlesLoading ? "Loading movies..." : "Choose a movie"}
             </option>
+            {tmdbSelection && (
+              <option value={`tmdb:${tmdbSelection.id}`}>
+                {tmdbSelection.name} (TMDB)
+              </option>
+            )}
 
             {titles.map((title) => (
               <option key={title.id} value={title.id}>

@@ -7,9 +7,14 @@ from app.models.title import Title
 from app.schemas.title import TitleResponse
 
 from app.services.tmdb_service import tmdb_service
+from app.core.dependencies import get_current_user, require_role
 
 
-router = APIRouter(prefix="/titles", tags=["Movies"])
+router = APIRouter(
+    prefix="/titles",
+    tags=["Movies"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("/", response_model=list[TitleResponse])
@@ -17,10 +22,19 @@ def get_all_titles(db: Session = Depends(get_db)):
     return db.query(Title).all()
 
 
+@router.get("/{title_id}", response_model=TitleResponse)
+def get_title(title_id: int, db: Session = Depends(get_db)):
+    title = db.query(Title).filter(Title.id == title_id).first()
+    if not title:
+        raise HTTPException(status_code=404, detail="Title not found")
+    return title
+
+
 @router.post("/import/{tmdb_id}")
 async def import_tmdb_movie(
     tmdb_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user=Depends(require_role("admin")),
 ):
     try:
         movie_data = await tmdb_service.get_movie_details(tmdb_id)

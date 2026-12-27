@@ -1,6 +1,7 @@
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../context/authContextValue";
 import {
   getPopularMovies,
   searchMovies,
@@ -8,6 +9,7 @@ import {
   discoverMovies,
   searchPeople,
   getPersonMovies,
+  getMovieDetails,
   importMovie,
 } from "../services/api";
 
@@ -15,6 +17,7 @@ const IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w500";
 
 function MovieDiscovery() {
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [movies, setMovies] = useState([]);
   const [genres, setGenres] = useState([]);
@@ -22,35 +25,47 @@ function MovieDiscovery() {
   const [people, setPeople] = useState([]);
   const [selectedGenre, setSelectedGenre] = useState("");
   const [searchMode, setSearchMode] = useState("movie");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [importingId, setImportingId] = useState(null);
+  const [movieDetails, setMovieDetails] = useState(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
   const [message, setMessage] = useState("");
 
-  useEffect(() => {
-    loadPopularMovies();
-    loadGenres();
-  }, []);
-
-  const loadPopularMovies = async () => {
+  const loadPopularMovies = useCallback(async () => {
     try {
       setLoading(true);
       const response = await getPopularMovies();
       setMovies(response.data.results || []);
-    } catch (error) {
+    } catch {
       setMessage("Unable to load popular movies.");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const loadGenres = async () => {
-    try {
-      const response = await getGenres();
-      setGenres(response.data.genres || []);
-    } catch (error) {
-      console.error("Genre loading failed:", error);
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    getPopularMovies()
+      .then((response) => {
+        if (active) setMovies(response.data.results || []);
+      })
+      .catch(() => {
+        if (active) setMessage("Unable to load popular movies.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    getGenres()
+      .then((response) => {
+        if (active) setGenres(response.data.genres || []);
+      })
+      .catch((error) => {
+        console.error("Genre loading failed:", error);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSearch = async (e) => {
     e.preventDefault();
@@ -70,7 +85,7 @@ function MovieDiscovery() {
         setPeople(response.data.results || []);
         setMovies([]);
       }
-    } catch (error) {
+    } catch {
       setMessage("Search failed. Please try again.");
     } finally {
       setLoading(false);
@@ -94,7 +109,7 @@ function MovieDiscovery() {
 
       const response = await discoverMovies(genreId);
       setMovies(response.data.results || []);
-    } catch (error) {
+    } catch {
       setMessage("Unable to discover movies.");
     } finally {
       setLoading(false);
@@ -108,20 +123,45 @@ function MovieDiscovery() {
 
       const response = await getPersonMovies(personId);
       setMovies(response.data.cast || []);
-    } catch (error) {
+    } catch {
       setMessage("Unable to load this person's movies.");
     } finally {
       setLoading(false);
     }
   };
 
-  
-const handleImport = async (tmdbId) => {
+  const handleViewDetails = async (movieId) => {
+    setDetailsLoading(true);
+    setMessage("");
+    try {
+      const response = await getMovieDetails(movieId);
+      setMovieDetails(response.data);
+    } catch (error) {
+      setMessage(
+        error.response?.data?.detail || "Unable to load movie details."
+      );
+    } finally {
+      setDetailsLoading(false);
+    }
+  };
+
+const handleCreateWatchSpace = async (movie) => {
+  if (user?.role?.toLowerCase() !== "admin") {
+    navigate("/watch-rooms", {
+      state: {
+        selectedTmdbId: movie.id,
+        selectedMovieName: movie.title || movie.name,
+        openCreateForm: true,
+      },
+    });
+    return;
+  }
+
   try {
-    setImportingId(tmdbId);
+    setImportingId(movie.id);
     setMessage("");
 
-    const response = await importMovie(tmdbId);
+    const response = await importMovie(movie.id);
 
     navigate("/watch-rooms", {
       state: {
@@ -262,7 +302,14 @@ const handleImport = async (tmdbId) => {
                   </p>
 
                   <button
-  onClick={() => handleImport(movie.id)}
+                    className="movie-details-button"
+                    onClick={() => handleViewDetails(movie.id)}
+                    disabled={detailsLoading}
+                  >
+                    {detailsLoading ? "Loading details..." : "View Details"}
+                  </button>
+                  <button
+  onClick={() => handleCreateWatchSpace(movie)}
   disabled={importingId === movie.id}
 >
   {importingId === movie.id
@@ -278,6 +325,48 @@ const handleImport = async (tmdbId) => {
 
       {!loading && movies.length === 0 && people.length === 0 && (
         <p className="empty-message">No results found.</p>
+      )}
+
+      {movieDetails && (
+        <div className="movie-details-backdrop">
+          <section
+            className="movie-details-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="movie-details-title"
+          >
+            <button
+              className="movie-details-close"
+              onClick={() => setMovieDetails(null)}
+              aria-label="Close movie details"
+            >
+              ×
+            </button>
+            {movieDetails.poster_path && (
+              <img
+                src={`${IMAGE_BASE_URL}${movieDetails.poster_path}`}
+                alt={`${movieDetails.title} poster`}
+              />
+            )}
+            <div>
+              <h2 id="movie-details-title">{movieDetails.title}</h2>
+              <p>{movieDetails.overview || "No overview available."}</p>
+              <p>
+                {movieDetails.release_date || "Release date unavailable"}
+                {movieDetails.vote_average != null &&
+                  ` · ★ ${Number(movieDetails.vote_average).toFixed(1)}`}
+              </p>
+              <button
+                onClick={() => {
+                  setMovieDetails(null);
+                  handleCreateWatchSpace(movieDetails);
+                }}
+              >
+                Create Watch Space
+              </button>
+            </div>
+          </section>
+        </div>
       )}
 
       <footer className="tmdb-credit">

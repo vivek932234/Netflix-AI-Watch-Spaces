@@ -1,8 +1,11 @@
 
+import logging
+import time
+import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
@@ -13,17 +16,27 @@ from app.models.title import Title
 from app.models.timeline_event import TimelineEvent
 
 from app.services.ai_qa_service import answer_movie_question
+from app.models.ai_activity import AIQuestion
 
 
 router = APIRouter(
     prefix="/watch-spaces",
     tags=["AI Co-Pilot"]
 )
+logger = logging.getLogger(__name__)
 
 
 class AIQuestionRequest(BaseModel):
     currentTs: int = Field(ge=0)
     question: str = Field(min_length=3, max_length=500)
+
+    @field_validator("question")
+    @classmethod
+    def normalize_question(cls, value: str) -> str:
+        question = value.strip()
+        if len(question) < 3:
+            raise ValueError("Question must contain at least 3 non-whitespace characters")
+        return question
 
 
 @router.post("/{room_id}/ai/ask")
@@ -65,13 +78,24 @@ async def ask_ai_question(
     if not title:
         raise HTTPException(404, "Movie not found")
 
+    request_id = uuid.uuid4().hex
+    started_at = time.perf_counter()
+    logger.info(
+        "ai_question_received",
+        extra={
+            "request_id": request_id,
+            "room_id": room_id,
+            "user_id": current_user.id,
+            "title_id": title.id,
+        },
+    )
+
     events = db.query(TimelineEvent).filter(
-    TimelineEvent.title_id == title.id,
-    TimelineEvent.event_type.in_(["subtitle", "trivia"]),
-    TimelineEvent.ts_seconds <= request.currentTs
-).order_by(
-    TimelineEvent.ts_seconds.desc()
-).limit(100).all()
+        TimelineEvent.title_id == title.id,
+        TimelineEvent.ts_seconds <= request.currentTs,
+    ).order_by(
+        TimelineEvent.ts_seconds.desc()
+    ).limit(100).all()
 
     events.reverse()
 
@@ -83,14 +107,46 @@ async def ask_ai_question(
             timeline_events=events
         )
 
+        db.add(
+            AIQuestion(
+                watch_space_id=room_id,
+                user_id=current_user.id,
+                current_ts_seconds=request.currentTs,
+                question=request.question.strip(),
+                answer=result["answer"],
+                source_event_ids=[
+                    source["event_id"] for source in result["source_events"]
+                ],
+            )
+        )
+        db.commit()
+
+        logger.info(
+            "ai_question_completed",
+            extra={
+                "request_id": request_id,
+                "room_id": room_id,
+                "user_id": current_user.id,
+                "source_event_count": len(result["source_events"]),
+                "latency_ms": round((time.perf_counter() - started_at) * 1000, 2),
+            },
+        )
         return {
             "answer": result["answer"],
             "sourceEvents": result["source_events"],
             "generatedAt": datetime.now(timezone.utc).isoformat()
         }
 
-    except Exception as error:
-        print("AI Q&A ERROR:", repr(error))
+    except Exception:
+        logger.exception(
+            "ai_question_failed",
+            extra={
+                "request_id": request_id,
+                "room_id": room_id,
+                "user_id": current_user.id,
+                "latency_ms": round((time.perf_counter() - started_at) * 1000, 2),
+            },
+        )
         raise HTTPException(
             502,
             "AI answer generation failed. Check backend logs."
